@@ -1,0 +1,130 @@
+"""The relay: WebSocket clients in, one fixed game port out, bytes copied unchanged."""
+
+from __future__ import annotations
+
+import asyncio
+import http
+from collections.abc import Callable
+
+from websockets.asyncio.server import Server, ServerConnection, serve
+from websockets.exceptions import ConnectionClosed
+from websockets.http11 import Request, Response
+
+from . import config
+from .config import Settings
+
+CHUNK = 65536
+
+
+def _print(line: str) -> None:
+    print(line, flush=True)
+
+
+def _process_request(connection: ServerConnection, request: Request) -> Response | None:
+    """Answer the health check; let every upgrade through to the handler.
+
+    This is the only place the request path is read, and only to recognise
+    the health check. Nothing in the request chooses where the relay connects.
+    """
+    if "Upgrade" not in request.headers and request.path.partition("?")[0] == "/healthz":
+        response = connection.respond(http.HTTPStatus.OK, '{"ok": true}\n')
+        del response.headers["Content-Type"]
+        response.headers["Content-Type"] = "application/json"
+        return response
+    return None
+
+
+class Relay:
+    def __init__(self, settings: Settings, log: Callable[[str], None] = _print):
+        self.settings = settings
+        self.log = log
+        self._server: Server | None = None
+        self._active = 0
+
+    async def start(self) -> None:
+        s = self.settings
+        self._server = await serve(
+            self._handler,
+            s.bind_host,
+            s.bind_port,
+            process_request=_process_request,
+            compression=None,
+            ping_interval=None,
+            max_size=None,
+        )
+        host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
+        self.log(f"[relay] listening on {host}:{self.port}")
+        for warning in config.warnings(s):
+            self.log(f"[relay] WARNING: {warning}")
+
+    @property
+    def port(self) -> int:
+        return self._server.sockets[0].getsockname()[1]
+
+    @property
+    def active(self) -> int:
+        return self._active
+
+    async def close(self) -> None:
+        self._server.close()
+        await self._server.wait_closed()
+
+    async def wait_closed(self) -> None:
+        await self._server.wait_closed()
+
+    async def _handler(self, ws: ServerConnection) -> None:
+        self._active += 1
+        try:
+            reader, writer = await asyncio.open_connection(
+                self.settings.game_host, self.settings.game_port
+            )
+            try:
+                await self._copy(ws, reader, writer)
+            finally:
+                if writer.transport.get_write_buffer_size():
+                    # The game has stopped reading and the client is gone, so
+                    # nothing queued will ever be delivered. A graceful close
+                    # would hold the socket open until it was.
+                    writer.transport.abort()
+                else:
+                    writer.close()
+        finally:
+            self._active -= 1
+
+    async def _copy(
+        self, ws: ServerConnection, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        async def game_to_client() -> None:
+            while data := await reader.read(CHUNK):
+                await ws.send(data)
+
+        async def client_to_game() -> None:
+            while True:
+                writer.write(await ws.recv(decode=False))
+                await writer.drain()
+
+        # The third waiter matters: when the game has stopped reading and sends
+        # nothing, one copy loop is blocked in drain() and the other in read(),
+        # and neither would notice the client leaving.
+        tasks = [
+            asyncio.create_task(game_to_client()),
+            asyncio.create_task(client_to_game()),
+            asyncio.create_task(ws.wait_closed()),
+        ]
+        try:
+            await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        finally:
+            for task in tasks:
+                task.cancel()
+            results = await asyncio.gather(*tasks, return_exceptions=True)
+        for result in results:
+            if isinstance(result, Exception) and not isinstance(
+                result, (ConnectionClosed, ConnectionError, asyncio.CancelledError)
+            ):
+                raise result
+
+
+async def run(settings: Settings) -> None:
+    relay = Relay(settings)
+    await relay.start()
+    await relay.wait_closed()

@@ -1,0 +1,121 @@
+"""Shared fixtures: a stub game, relays started in-process or as a subprocess."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import socket
+import sys
+
+import pytest
+from websockets.asyncio.client import connect
+
+from stubgame import StubGame
+
+
+def client(relay, path: str = "/", headers=None, **kw):
+    """A WebSocket client connection to ``relay`` (use with ``async with``)."""
+    return connect(
+        f"ws://127.0.0.1:{relay.port}{path}",
+        additional_headers=headers,
+        compression=None,
+        **kw,
+    )
+
+
+async def eventually(predicate, timeout: float = 2.0) -> None:
+    """Wait until ``predicate()`` is true, failing the test after ``timeout``."""
+    async with asyncio.timeout(timeout):
+        while not predicate():
+            await asyncio.sleep(0.01)
+
+
+def unused_port() -> int:
+    """A loopback port nothing is listening on (at the moment of the call)."""
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+async def http_get(port: int, path: str) -> tuple[int, dict[str, str], bytes]:
+    """A plain HTTP/1.1 GET without an upgrade: status, headers, body."""
+    reader, writer = await asyncio.open_connection("127.0.0.1", port)
+    writer.write(f"GET {path} HTTP/1.1\r\nHost: localhost\r\n\r\n".encode())
+    await writer.drain()
+    raw = await reader.read()
+    writer.close()
+    head, _, body = raw.partition(b"\r\n\r\n")
+    status_line, *header_lines = head.decode("latin-1").split("\r\n")
+    headers = {}
+    for line in header_lines:
+        name, _, value = line.partition(":")
+        headers[name.strip().lower()] = value.strip()
+    return int(status_line.split()[1]), headers, body
+
+
+@pytest.fixture
+async def game():
+    g = StubGame()
+    await g.start()
+    yield g
+    await g.close()
+
+
+@pytest.fixture
+async def decoy():
+    g = StubGame()
+    await g.start()
+    yield g
+    await g.close()
+
+
+@pytest.fixture
+def lines() -> list[str]:
+    return []
+
+
+@pytest.fixture
+async def make_relay(game, lines):
+    from mudrelay import config, server
+
+    relays = []
+
+    async def factory(**env):
+        base = {"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"}
+        relay = server.Relay(config.load({**base, **env}), log=lines.append)
+        await relay.start()
+        relays.append(relay)
+        return relay
+
+    yield factory
+    for relay in relays:
+        await relay.close()
+
+
+@pytest.fixture
+async def spawn_relay():
+    procs = []
+
+    async def factory(env: dict[str, str], args: tuple[str, ...] = ()):
+        full_env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
+        full_env.update(env)
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "mudrelay.cli", "serve", *args,
+            env=full_env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        procs.append(proc)
+        async with asyncio.timeout(10):
+            while True:
+                line = (await proc.stdout.readline()).decode()
+                if not line:
+                    raise AssertionError("relay exited before listening")
+                if "listening on" in line:
+                    return proc, int(line.rsplit(":", 1)[1])
+
+    yield factory
+    for proc in procs:
+        if proc.returncode is None:
+            proc.kill()
+        await proc.wait()
