@@ -12,7 +12,8 @@ from websockets.asyncio.client import connect
 
 from stubgame import StubGame
 
-# What the shipped reverse-proxy configs send for a client at 203.0.113.7 over TLS.
+# What a single TLS-terminating reverse proxy on this host sends for a client
+# at 203.0.113.7 that sent no X-Forwarded-For of its own.
 PROXY_HEADERS = {"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"}
 
 

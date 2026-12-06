@@ -84,3 +84,29 @@ def test_refusal_reason_is_log_safe():
 
 def test_not_encrypted_is_a_refusal():
     assert issubclass(address.NotEncrypted, address.Refused)
+
+
+def test_encryption_refusal_reason_is_log_safe():
+    with pytest.raises(address.NotEncrypted) as exc:
+        res(LOOP, ["203.0.113.7"], ["x" * 5000])
+    assert len(str(exc.value)) < 300
+
+
+def test_missing_forwarded_proto_is_named_as_missing():
+    with pytest.raises(address.NotEncrypted, match="no X-Forwarded-Proto"):
+        res(LOOP, ["203.0.113.7"], [])
+
+
+def test_encryption_refusal_shows_the_value_as_sent():
+    with pytest.raises(address.NotEncrypted, match="'HTTP'"):
+        res(LOOP, ["203.0.113.7"], ["HTTP"])
+
+
+def test_direct_mode_converts_a_mapped_peer():
+    c = address.resolve("::ffff:192.0.2.9", [], [], hops=0, allow_insecure=True)
+    assert c.address == ip("192.0.2.9")
+
+
+def test_direct_mode_drops_the_zone_of_a_link_local_peer():
+    c = address.resolve("fe80::1%en0", [], [], hops=0, allow_insecure=True)
+    assert c.address == ip("fe80::1")

@@ -124,3 +124,63 @@ async def test_healthz_needs_no_headers(make_relay):
     relay = await make_relay()
     status, _, _ = await http_get(relay.port, "/healthz")
     assert status == 200
+
+
+async def test_every_forwarded_for_line_is_read(game, make_relay):
+    relay = await make_relay()
+    headers = [
+        ("X-Forwarded-For", "6.6.6.6"),
+        ("X-Forwarded-For", "203.0.113.7"),
+        ("X-Forwarded-Proto", "https"),
+    ]
+    async with client(relay, headers=headers):
+        conn = await game.next_conn()
+        await eventually(lambda: conn.handoff is not None)
+    assert conn.handoff == line("TCP4", "203.0.113.7", game.port)
+
+
+async def test_forwarded_for_lines_join_into_one_chain(game, make_relay):
+    relay = await make_relay(RELAY_TRUSTED_PROXY_HOPS="2")
+    headers = [
+        ("X-Forwarded-For", "6.6.6.6, 198.51.100.2"),
+        ("X-Forwarded-For", "10.0.0.5"),
+        ("X-Forwarded-Proto", "https"),
+    ]
+    async with client(relay, headers=headers):
+        conn = await game.next_conn()
+        await eventually(lambda: conn.handoff is not None)
+    assert conn.handoff == line("TCP4", "198.51.100.2", game.port)
+
+
+async def test_only_the_last_forwarded_proto_line_counts(game, make_relay):
+    relay = await make_relay()
+    headers = [
+        ("X-Forwarded-For", "203.0.113.7"),
+        ("X-Forwarded-Proto", "https"),
+        ("X-Forwarded-Proto", "http"),
+    ]
+    with pytest.raises(InvalidStatus) as exc:
+        async with client(relay, headers=headers):
+            pass
+    assert exc.value.response.status_code == 403
+    assert exc.value.response.body == b"connection must arrive over TLS\n"
+    assert game.connections == []
+
+
+@pytest.mark.parametrize(
+    "headers,body",
+    [
+        ({"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "http"},
+         b"connection must arrive over TLS\n"),
+        ({}, b"client address could not be established\n"),
+    ],
+    ids=["plain", "no-address"],
+)
+async def test_handoff_off_still_refuses(game, make_relay, headers, body):
+    relay = await make_relay(RELAY_HANDOFF="off")
+    with pytest.raises(InvalidStatus) as exc:
+        async with client(relay, headers=headers):
+            pass
+    assert exc.value.response.status_code == 403
+    assert exc.value.response.body == body
+    assert game.connections == []

@@ -83,6 +83,10 @@ class Relay:
     ) -> Response | None:
         """Answer the health check, and decide who an upgrade request is from.
 
+        Refuses with 403, and a ``[relay][security]`` log line, when the client
+        cannot be identified or did not arrive over TLS. Otherwise stores the
+        result as ``connection.client``, which ``_handler`` reads for the hand-off.
+
         This is the only place the request path is read, and only to recognise
         the health check. Nothing in the request chooses where the relay connects.
         """
@@ -117,10 +121,11 @@ class Relay:
         self._active += 1
         try:
             s = self.settings
+            client = ws.client  # set by _process_request; read before contacting the game
             reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
-            if s.handoff == "proxy-v1":
-                writer.write(handoff.proxy_v1(ws.client.address, s.game_port))
             try:
+                if s.handoff == "proxy-v1":
+                    writer.write(handoff.proxy_v1(client.address, s.game_port))
                 await self._copy(ws, reader, writer)
             finally:
                 if writer.transport.get_write_buffer_size():

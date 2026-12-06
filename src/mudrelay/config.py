@@ -114,7 +114,7 @@ def load(env: Mapping[str, str]) -> Settings:
         raise ValueError(f"RELAY_TRUSTED_PROXY_HOPS must be 0 or more, not {hops}")
     handoff = _value(env, "RELAY_HANDOFF") or "proxy-v1"
     if handoff not in HANDOFF_MODES:
-        raise ValueError(f"RELAY_HANDOFF must be proxy-v1 or off, not {handoff!r}")
+        raise ValueError(f"RELAY_HANDOFF must be {' or '.join(HANDOFF_MODES)}, not {handoff!r}")
     allow_insecure = _flag(env, "RELAY_ALLOW_INSECURE")
     if hops == 0 and not allow_insecure:
         raise ValueError(
