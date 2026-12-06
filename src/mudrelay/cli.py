@@ -80,6 +80,8 @@ def check(args: argparse.Namespace) -> int:
     print(f"RELAY_TRUSTED_PROXY_HOPS: {settings.trusted_proxy_hops}")
     print(f"RELAY_HANDOFF: {settings.handoff}")
     print(f"RELAY_ALLOW_INSECURE: {int(settings.allow_insecure)}")
+    print(f"RELAY_PING_INTERVAL: {settings.ping_interval or 0:g}")
+    print(f"RELAY_PING_TIMEOUT: {settings.ping_timeout:g}")
     warnings = config.warnings(settings)
     for warning in warnings:
         print(f"  WARNING: {warning}")
