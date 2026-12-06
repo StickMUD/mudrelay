@@ -145,7 +145,7 @@ async def test_client_leaves_while_game_is_stalled(game, make_relay):
     # client's socket, so the client leaving is only noticed when a ping goes
     # unanswered (design: "Known interaction").
     game.read = False
-    relay = await make_relay(**FAST_PINGS)
+    relay = await make_relay(RELAY_PING_INTERVAL="2", RELAY_PING_TIMEOUT="2")
     ws = await client(relay)
     conn = await game.next_conn()
     sent = 0
@@ -157,11 +157,12 @@ async def test_client_leaves_while_game_is_stalled(game, make_relay):
             sent += 1
 
     task = asyncio.create_task(flood())
-    await _until_stalled(lambda: sent)
+    await _until_stalled(lambda: sent, quiet=0.2)
+    assert ws.close_code is None
     ws.transport.abort()
     task.cancel()
     await asyncio.gather(task, return_exceptions=True)
-    await eventually(lambda: relay.active == 0, timeout=3)
+    await eventually(lambda: relay.active == 0, timeout=5)
     conn.resume()
     await asyncio.wait_for(conn.closed.wait(), 2)
 
