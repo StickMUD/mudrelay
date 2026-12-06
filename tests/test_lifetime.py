@@ -27,6 +27,10 @@ async def test_game_close_delivers_everything_then_1000(game, make_relay):
     payload = os.urandom(MIB)
     async with client(relay) as ws:
         conn = await game.next_conn()
+        # A game reads the hand-off first. One that closes before it arrives
+        # answers it with a reset, and Linux then discards the output the
+        # relay has not read yet.
+        await eventually(lambda: conn.handoff is not None)
         await conn.send(payload)
         await conn.close()
         got = bytearray()
