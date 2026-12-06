@@ -44,7 +44,9 @@ on Python 3.11 to 3.14.
 ## Commits and pull requests
 
 - Sign off every commit (`git commit -s`). CI rejects a pull request containing
-  a commit without a `Signed-off-by` trailer.
+  a commit without a `Signed-off-by` trailer, merge commits included. To bring
+  a branch up to date, run `git merge --signoff main` locally. GitHub's "Update
+  branch" button makes an unsigned merge commit.
 - Conventional Commit subjects: `feat:`, `fix:`, `docs:`, `test:`, `chore:`.
 - No AI-tool attribution lines (`Co-Authored-By`, "Generated with") in commits
   or pull requests.
