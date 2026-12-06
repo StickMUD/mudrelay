@@ -419,7 +419,7 @@ Branch: `feat/client-address-handoff`. Covers R8 to R11 and the address parts of
   | Test | Does | Asserts |
   |---|---|---|
   | `test_handoff_precedes_client_bytes_ipv4` | connect, send `b"look\r\n"` | `conn.handoff == f"PROXY TCP4 203.0.113.7 127.0.0.1 0 {game.port}\r\n".encode()`; `conn.received == b"look\r\n"` |
-  | `test_handoff_ipv6` | `X-Forwarded-For: 2001:db8::7` | received starts with `f"PROXY TCP6 2001:db8::7 ::1 0 {game.port}\r\n".encode()` |
+  | `test_handoff_ipv6` | `X-Forwarded-For: 2001:db8::7` | `conn.handoff == f"PROXY TCP6 2001:db8::7 ::1 0 {game.port}\r\n".encode()` |
   | `test_handoff_arrives_without_client_input` | connect, send nothing | `eventually(lambda: conn.handoff is not None)`; it equals the line |
   | `test_handoff_off` | `RELAY_HANDOFF=off`, send `b"x"` | `conn.handoff is None`; received `== b"x"` |
   | `test_stub_strips_only_a_leading_line` | unit test of `StubGame` with no relay: a raw socket sends `b"look\r\nPROXY TCP4 6.6.6.6 127.0.0.1 0 1\r\n"` | `handoff is None`; `received` is all of it |
@@ -465,7 +465,7 @@ Branch: `feat/lifetime`. Covers R14 to R18.
   | `test_answering_client_survives_pings` | same settings, normal client, wait 1 s | `ws.close_code is None`; game bytes still reach it |
   | `test_slow_game_stalls_client` | `game.read = False`; client sends 64 MiB in 64 KiB messages, counting bytes sent | once the count has not grown for 0.5 s it is `<= 48 MiB`; after `conn.resume()` the game's SHA-256 of all 64 MiB matches |
   | `test_slow_client_stalls_game` | client never calls `recv`; game sends 64 MiB | once `conn.sent` has not grown for 0.5 s it is `<= 48 MiB`; after the client reads everything, the SHA-256 matches |
-  | `test_client_leaves_while_game_is_stalled` | `game.read = False`, game sends nothing; client sends 64 KiB messages in a background task until a send has made no progress for 0.5 s (so the relay is blocked writing to the game), then `ws.transport.abort()` | `eventually(lambda: relay.active == 0)` within 2 s; `conn.closed` set |
+  | `test_client_leaves_while_game_is_stalled` | `game.read = False`, game sends nothing; client sends 64 KiB messages in a background task until a send has made no progress for 0.5 s (so the relay is blocked writing to the game), then `ws.transport.abort()` | `eventually(lambda: relay.active == 0)` within 2 s; then `conn.resume()`, and `conn.closed` is set within 2 s |
   | `test_close_sends_1001` | two clients, then `await relay.close()` | both see `rcvd.code == 1001`; both stub connections closed; `relay.active == 0` |
   | `test_sigterm_closes_cleanly` | `spawn_relay`, one client, `proc.send_signal(signal.SIGTERM)` | client sees `1001`; `await proc.wait() == 0` within 5 s |
 
