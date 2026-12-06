@@ -60,6 +60,10 @@ def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
         if not sep or not rest.startswith(":"):
             raise ValueError(f"{name} must be host:port or [address]:port, not {raw!r}")
         port_s = rest[1:]
+        try:
+            ipaddress.IPv6Address(host)
+        except ValueError:
+            raise ValueError(f"{name} brackets must hold an IPv6 address, not {host!r}") from None
     else:
         host, sep, port_s = raw.rpartition(":")
         if not sep:

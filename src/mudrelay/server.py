@@ -81,7 +81,13 @@ class Relay:
             try:
                 await self._copy(ws, reader, writer)
             finally:
-                writer.close()
+                if writer.transport.get_write_buffer_size():
+                    # The game has stopped reading and the client is gone, so
+                    # nothing queued will ever be delivered. A graceful close
+                    # would hold the socket open until it was.
+                    writer.transport.abort()
+                else:
+                    writer.close()
         finally:
             self._active -= 1
 

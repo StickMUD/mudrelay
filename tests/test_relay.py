@@ -1,9 +1,11 @@
+import asyncio
 import json
+import os
 
 import pytest
 from websockets.exceptions import ConnectionClosed
 
-from conftest import client, http_get
+from conftest import client, eventually, http_get
 
 ALL = bytes(range(256))
 IAC_RUN = b"\xff\xff\xff\xfa\xc9Core.Hello {}\xff\xf0\xff\xfb\x18\xff\xff"
@@ -147,3 +149,24 @@ async def test_game_close_ends_the_websocket(game, make_relay):
         await conn.close()
         with pytest.raises(ConnectionClosed):
             await ws.recv()
+
+
+def _open_fds() -> int:
+    return len(os.listdir("/dev/fd"))
+
+
+async def test_client_leaving_a_stalled_game_releases_the_game_socket(game, make_relay):
+    game.read = False
+    relay = await make_relay()
+    before = _open_fds()
+    ws = await client(relay)
+    conn = await game.next_conn()
+    # One message larger than the kernel buffers: the relay is left blocked
+    # writing it to the game, with the rest still queued in the relay.
+    await ws.send(b"x" * (16 * 1024 * 1024))
+    await asyncio.sleep(0.5)
+    ws.transport.abort()
+    await eventually(lambda: relay.active == 0)
+    # Only the stub game's own end of the socket should remain open.
+    await eventually(lambda: _open_fds() == before + 1)
+    conn.resume()
