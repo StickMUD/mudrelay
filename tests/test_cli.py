@@ -60,6 +60,9 @@ async def test_check_ok(tmp_path, capsys, game, clean_env):
     assert "RELAY_BIND: 127.0.0.1:7710" in out
     assert f"RELAY_GAME: 127.0.0.1:{game.port}" in out
     assert f"game at 127.0.0.1:{game.port}: ok" in out
+    assert "RELAY_TRUSTED_PROXY_HOPS: 1" in out
+    assert "RELAY_HANDOFF: proxy-v1" in out
+    assert "RELAY_ALLOW_INSECURE: 0" in out
     conn = await game.next_conn()
     await asyncio.wait_for(conn.closed.wait(), 2)
     assert conn.received == b""
