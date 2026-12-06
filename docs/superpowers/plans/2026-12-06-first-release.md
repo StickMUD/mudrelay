@@ -191,7 +191,8 @@ Branch: `feat/relay-core`. Covers R1 to R4, R7, R13, R25 to R27 (bind and game s
       async def close(self) -> None
       async def next_conn(self, timeout: float = 2.0) -> StubConn   # next connection not yet returned
   class StubConn:
-      received: bytearray
+      received: bytearray              # the stream; from Task 4, without the hand-off line
+      handoff: bytes | None            # Task 4: the leading "PROXY ...\r\n" line, if the connection began with one
       sent: int                        # bytes written and drained so far
       closed: asyncio.Event            # the relay closed its end (EOF seen while reading)
       async def wait_received(self, n: int, timeout: float = 2.0) -> bytes   # until len(received) >= n
@@ -263,7 +264,7 @@ Branch: `feat/relay-core`. Covers R1 to R4, R7, R13, R25 to R27 (bind and game s
   | `test_start_logs_listening_and_warnings` | `make_relay(RELAY_GAME="192.0.2.5:4000")` | `lines` has `[relay] listening on 127.0.0.1:<relay.port>` and a line starting `[relay] WARNING:` |
 
 - [ ] **Step 7:** Run `.venv/bin/pytest tests/test_relay.py -q`. Expected: fails, `server` does not exist.
-- [ ] **Step 8: Implement `server.py`.** Use `websockets.asyncio.server.serve(handler, host, port, process_request=..., compression=None, ping_interval=None, max_size=None)`; later tasks replace the last three arguments. In `process_request(connection, request)`: when the request has no `Upgrade` header and its path without the query is `/healthz`, return `connection.respond(http.HTTPStatus.OK, '{"ok": true}\n')` with `Content-Type: application/json`; otherwise return `None`. In the handler: `asyncio.open_connection(game_host, game_port)` at once, then two tasks. Game to client: `reader.read(65536)`, `await ws.send(data)`. Client to game: `await ws.recv(decode=False)`, `writer.write`, `await writer.drain()`. When either task finishes, cancel the other and close the game socket in a `finally`. Never read `request.path` anywhere else.
+- [ ] **Step 8: Implement `server.py`.** Use `websockets.asyncio.server.serve(handler, host, port, process_request=..., compression=None, ping_interval=None, max_size=None)`; later tasks replace the last three arguments. In `process_request(connection, request)`: when the request has no `Upgrade` header and its path without the query is `/healthz`, return `connection.respond(http.HTTPStatus.OK, '{"ok": true}\n')` with `Content-Type: application/json`; otherwise return `None`. In the handler: `asyncio.open_connection(game_host, game_port)` at once, then two tasks. Game to client: `reader.read(65536)`, `await ws.send(data)`. Client to game: `await ws.recv(decode=False)`, `writer.write`, `await writer.drain()`. Wait on both copy tasks and on `ws.wait_closed()` with `asyncio.wait(..., return_when=FIRST_COMPLETED)`. Whichever finishes first, cancel the rest and close the game socket in a `finally`. The third waiter matters: when the game has stopped reading and sends nothing, one copy loop is blocked in `drain()` and the other in `read()`, and neither notices the client leaving. Never read `request.path` anywhere else.
 - [ ] **Step 9:** Run again. Expected: all pass.
 
 - [ ] **Step 10: Write the failing tests** in `tests/test_cli.py` (replace the "not implemented" expectations; call `cli.main` through `asyncio.to_thread` in async tests):
@@ -354,6 +355,7 @@ Branch: `feat/client-address-handoff`. Covers R8 to R11 and the address parts of
 - Produces, `config.Settings`: `trusted_proxy_hops: int = 1`, `handoff: str = "proxy-v1"` (or `"off"`), `allow_insecure: bool = False`.
 - Produces, `tests/conftest.py`: `PROXY_HEADERS = {"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"}`, which becomes the default for `client(...)`'s `headers`. Pass `headers={}` for none.
 - Produces, `server.py`: the handshake stores the resolved `Client` as `connection.client` for the handler.
+- Produces, `tests/stubgame.py`: when a connection's first bytes are `PROXY `, the stub moves everything up to and including the first CR LF into `StubConn.handoff` and keeps only what follows in `received`. A line that only starts later is not stripped, so a test of `received` also proves the line came first. Earlier tests that compare `received` with client bytes then pass unchanged.
 
 - [ ] **Step 1: Write `docs/handoff-vectors.json`:**
 
@@ -416,10 +418,11 @@ Branch: `feat/client-address-handoff`. Covers R8 to R11 and the address parts of
 
   | Test | Does | Asserts |
   |---|---|---|
-  | `test_handoff_precedes_client_bytes_ipv4` | connect, send `b"look\r\n"` | game received `== f"PROXY TCP4 203.0.113.7 127.0.0.1 0 {game.port}\r\n".encode() + b"look\r\n"` |
+  | `test_handoff_precedes_client_bytes_ipv4` | connect, send `b"look\r\n"` | `conn.handoff == f"PROXY TCP4 203.0.113.7 127.0.0.1 0 {game.port}\r\n".encode()`; `conn.received == b"look\r\n"` |
   | `test_handoff_ipv6` | `X-Forwarded-For: 2001:db8::7` | received starts with `f"PROXY TCP6 2001:db8::7 ::1 0 {game.port}\r\n".encode()` |
-  | `test_handoff_arrives_without_client_input` | connect, send nothing | `wait_received(len(line))` returns the line |
-  | `test_handoff_off` | `RELAY_HANDOFF=off`, send `b"x"` | received `== b"x"` |
+  | `test_handoff_arrives_without_client_input` | connect, send nothing | `eventually(lambda: conn.handoff is not None)`; it equals the line |
+  | `test_handoff_off` | `RELAY_HANDOFF=off`, send `b"x"` | `conn.handoff is None`; received `== b"x"` |
+  | `test_stub_strips_only_a_leading_line` | unit test of `StubGame` with no relay: a raw socket sends `b"look\r\nPROXY TCP4 6.6.6.6 127.0.0.1 0 1\r\n"` | `handoff is None`; `received` is all of it |
   | `test_forged_header_is_ignored` | `X-Forwarded-For: 6.6.6.6, 203.0.113.7` | hand-off names `203.0.113.7` |
   | `test_unresolvable_address_is_refused` | parametrized: no headers; `X-Forwarded-For: unknown`; hops 2 with one element | `InvalidStatus` with `response.status_code == 403`; `game.connections == []`; one line in `lines` starts with `[relay][security] refused` |
   | `test_plain_client_is_refused` | `X-Forwarded-Proto: http` | 403; `game.connections == []` |
@@ -427,7 +430,7 @@ Branch: `feat/client-address-handoff`. Covers R8 to R11 and the address parts of
   | `test_direct_mode` | `RELAY_TRUSTED_PROXY_HOPS=0`, `RELAY_ALLOW_INSECURE=1`, `headers={"X-Forwarded-For": "6.6.6.6"}` | hand-off names `127.0.0.1` |
   | `test_healthz_needs_no_headers` | plain `GET /healthz`, no forwarding headers | 200 |
 
-- [ ] **Step 8:** Run. Expected: the new tests fail; existing relay tests fail until `client(...)` sends the default headers.
+- [ ] **Step 8:** Run. Expected: the new tests fail; existing relay tests fail until `client(...)` sends the default headers and the stub strips the line.
 - [ ] **Step 9: Implement.** Add the three settings to `config.py` and to `check`'s output. In `process_request`, for upgrade requests only: call `address.resolve(connection.remote_address[0], headers.get_all("X-Forwarded-For"), headers.get_all("X-Forwarded-Proto"), ...)`; on `Refused`, log `[relay][security] refused: <reason>` and return `connection.respond(http.HTTPStatus.FORBIDDEN, body)` where the body is exactly `client address could not be established\n` or `connection must arrive over TLS\n`; on success set `connection.client`. In the handler, write `handoff.proxy_v1(...)` as the first bytes on the game socket unless `settings.handoff == "off"`. Update `tests/conftest.py`.
 - [ ] **Step 10:** Run the whole suite and ruff. Expected: all pass.
 - [ ] **Step 11:** Commit, push, open the pull request, stop.
@@ -462,7 +465,7 @@ Branch: `feat/lifetime`. Covers R14 to R18.
   | `test_answering_client_survives_pings` | same settings, normal client, wait 1 s | `ws.close_code is None`; game bytes still reach it |
   | `test_slow_game_stalls_client` | `game.read = False`; client sends 64 MiB in 64 KiB messages, counting bytes sent | once the count has not grown for 0.5 s it is `<= 48 MiB`; after `conn.resume()` the game's SHA-256 of all 64 MiB matches |
   | `test_slow_client_stalls_game` | client never calls `recv`; game sends 64 MiB | once `conn.sent` has not grown for 0.5 s it is `<= 48 MiB`; after the client reads everything, the SHA-256 matches |
-  | `test_client_leaves_while_game_is_stalled` | `game.read = False`; client sends 4 MiB without waiting, then `ws.transport.abort()` | `eventually(lambda: relay.active == 0)` within 2 s |
+  | `test_client_leaves_while_game_is_stalled` | `game.read = False`, game sends nothing; client sends 64 KiB messages in a background task until a send has made no progress for 0.5 s (so the relay is blocked writing to the game), then `ws.transport.abort()` | `eventually(lambda: relay.active == 0)` within 2 s; `conn.closed` set |
   | `test_close_sends_1001` | two clients, then `await relay.close()` | both see `rcvd.code == 1001`; both stub connections closed; `relay.active == 0` |
   | `test_sigterm_closes_cleanly` | `spawn_relay`, one client, `proc.send_signal(signal.SIGTERM)` | client sees `1001`; `await proc.wait() == 0` within 5 s |
 
@@ -544,13 +547,13 @@ Write for the reader named in the spec's "Documents shipped" table. Use `mud.exa
   | `test_no_private_references` | no file under `docs/` (outside `docs/superpowers/`), `deploy/`, `README.md`, `SECURITY.md` or `.env.example` contains `stickmud.com` or `/StickMUD/StickMUD` |
 
 - [ ] **Step 2:** Run. Expected: fail, files missing.
-- [ ] **Step 3: Write `docs/protocol.md`.** Two parts. For web clients: the URL is whatever the operator publishes; subprotocol names and the selection rule; framing (R1 to R3); what is refused at the handshake and with which status; the close-code table from the spec; pings; the message size cap. For games: the hand-off format, every rule in the spec's "Hand-off" section, the vector table generated from `docs/handoff-vectors.json`, and a pointer to that file.
-- [ ] **Step 4: Write `docs/integrating.md`.** The eight-point contract from the spec's "The game's half of the contract" section, each point with one sentence of why; a parsing walk-through in driver-neutral pseudocode; a short note for LPC drivers and for servers with native PROXY protocol support; the MSSP section (`WEBSOCKET` as a comma-separated list of URIs, for example `wss://mud.example/ws`, and optionally `WEBSOCKET_SUBPROTOCOLS`).
+- [ ] **Step 3: Write `docs/protocol.md`.** Two parts. For web clients: the URL is whatever the operator publishes; subprotocol names and the selection rule, with the warning that a browser offering only unknown names fails the connection on its own side, so offer a known name or no list; framing (R1 to R3); what is refused at the handshake and with which status; the close-code table from the spec; pings; the message size cap. For games: the hand-off format, every rule in the spec's "Hand-off" section, the vector table generated from `docs/handoff-vectors.json`, and a pointer to that file.
+- [ ] **Step 4: Write `docs/integrating.md`.** The nine-point contract from the spec's "The game's half of the contract" section, each point with one sentence of why; a parsing walk-through in driver-neutral pseudocode; a short note for LPC drivers and for servers with native PROXY protocol support; the MSSP section (`WEBSOCKET` as a comma-separated list of URIs, for example `wss://mud.example/ws`, and optionally `WEBSOCKET_SUBPROTOCOLS`).
 - [ ] **Step 5: Write `deploy/` and `docs/deploy.md`.**
   - `deploy/mudrelay.service`: mudauth's unit with user and group `mudrelay`, `EnvironmentFile=/etc/mudrelay/.env`, `ExecStart=/home/mudrelay/.local/bin/mudrelay serve`, the same hardening lines, `Restart=on-failure`.
   - `deploy/nginx/mudrelay.conf`: `location /ws` with `proxy_pass http://127.0.0.1:7710`, HTTP/1.1, `Upgrade` and `Connection` headers through a `map $http_upgrade $connection_upgrade` documented at `http{}` scope, `Host`, `X-Forwarded-For $proxy_add_x_forwarded_for`, `X-Forwarded-Proto $scheme`, `proxy_read_timeout 1h` and `proxy_send_timeout 1h`, `proxy_buffering off`, `limit_req zone=relay burst=10 nodelay` with the zone `rate=30r/m` documented at `http{}` scope, and `access_log off` with a comment explaining the query string.
-  - `deploy/apache/mudrelay.conf`: modules to enable (`proxy`, `proxy_http`, `proxy_wstunnel`, `headers`, `setenvif`); `ProxyPass /ws http://127.0.0.1:7710/ws upgrade=websocket timeout=3600` (Apache 2.4.47 or later, stated); `ProxyAddHeaders On` with mudauth's warning; `RequestHeader set X-Forwarded-Proto "https"`; `SetEnvIf Request_URI "^/ws" relay_nolog` with `CustomLog ... env=!relay_nolog`; the rate-limit note pointing to `mod_qos` or `mod_evasive`.
-  - `docs/deploy.md`: install, the env file, the unit, both proxies, the game's reserved port and its firewall rule, `mudrelay check`, the health endpoint, what a restart of each process does to players, the multi-proxy rule for `X-Forwarded-Proto` from the spec, the same-host limitation, and running a second instance.
+  - `deploy/apache/mudrelay.conf`: modules to enable (`proxy`, `proxy_http`, `proxy_wstunnel`, `headers`, `setenvif`); `ProxyPass /ws http://127.0.0.1:7710/ws upgrade=websocket timeout=3600` (Apache 2.4.47 or later, stated); `ProxyAddHeaders On` with mudauth's warning; `RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"`, which reports the real scheme and replaces any value the client sent, so the block is safe even if it is pasted into a plain-HTTP vhost (Apache 2.4.10 or later); `SetEnvIf Request_URI "^/ws" relay_nolog` with `CustomLog ... env=!relay_nolog`; the rate-limit note pointing to `mod_qos` or `mod_evasive`.
+  - `docs/deploy.md`: install, the env file, the unit, both proxies, the game's reserved port and its firewall rule, `mudrelay check`, the health endpoint, what a restart of each process does to players, the multi-proxy rules from the spec (the edge refuses plain HTTP, the inner proxy passes the edge's scheme through and accepts connections only from the edge), the same-host limitation, and running a second instance.
 - [ ] **Step 6: Write `.env.example`** (every setting, annotated, defaults commented out, `RELAY_GAME=127.0.0.1:4000` set), **`SECURITY.md`** (reporting route as in mudauth; scope notes: loopback bind, the hop count, `RELAY_ALLOW_INSECURE`, the game's duty to firewall its relay port, no payload logging) and the full **`README.md`** (what and why, the diagram, install, run, the configuration table, links to the three docs).
 - [ ] **Step 7:** Run the whole suite and ruff. Expected: all pass.
 - [ ] **Step 8:** If `nginx` or `apachectl` is installed locally, run the snippets through `nginx -t` or `apachectl configtest` inside a minimal wrapper config and record the result in the pull request body. If neither is installed, say so there.
