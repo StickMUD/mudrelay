@@ -5,7 +5,7 @@ import os
 import pytest
 from websockets.exceptions import ConnectionClosed
 
-from conftest import client, eventually, http_get
+from conftest import PROXY_HEADERS, client, eventually, http_get
 
 ALL = bytes(range(256))
 IAC_RUN = b"\xff\xff\xff\xfa\xc9Core.Hello {}\xff\xf0\xff\xfb\x18\xff\xff"
@@ -100,11 +100,11 @@ async def test_game_connection_opens_before_client_sends(game, make_relay):
 )
 async def test_request_cannot_choose_destination(game, decoy, make_relay, path, header):
     relay = await make_relay()
-    headers = None
+    headers = dict(PROXY_HEADERS)
     if header == "X-Forwarded-Port":
-        headers = {header: str(decoy.port)}
+        headers[header] = str(decoy.port)
     elif header is not None:
-        headers = {header: f"127.0.0.1:{decoy.port}"}
+        headers[header] = f"127.0.0.1:{decoy.port}"
     async with client(relay, path=path.format(port=decoy.port), headers=headers) as ws:
         conn = await game.next_conn()
         await ws.send(b"here")

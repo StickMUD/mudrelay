@@ -12,9 +12,18 @@ from websockets.asyncio.client import connect
 
 from stubgame import StubGame
 
+# What the shipped reverse-proxy configs send for a client at 203.0.113.7 over TLS.
+PROXY_HEADERS = {"X-Forwarded-For": "203.0.113.7", "X-Forwarded-Proto": "https"}
+
 
 def client(relay, path: str = "/", headers=None, **kw):
-    """A WebSocket client connection to ``relay`` (use with ``async with``)."""
+    """A WebSocket client connection to ``relay`` (use with ``async with``).
+
+    The test client is a loopback peer, so it plays the reverse proxy: it sends
+    ``PROXY_HEADERS`` unless given other headers. Pass ``headers={}`` for none.
+    """
+    if headers is None:
+        headers = PROXY_HEADERS
     return connect(
         f"ws://127.0.0.1:{relay.port}{path}",
         additional_headers=headers,

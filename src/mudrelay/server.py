@@ -11,7 +11,7 @@ from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
 from websockets.typing import Subprotocol
 
-from . import config
+from . import address, config, handoff
 from .config import Settings
 
 CHUNK = 65536
@@ -39,20 +39,6 @@ def select_subprotocol(
     return None
 
 
-def _process_request(connection: ServerConnection, request: Request) -> Response | None:
-    """Answer the health check; let every upgrade through to the handler.
-
-    This is the only place the request path is read, and only to recognise
-    the health check. Nothing in the request chooses where the relay connects.
-    """
-    if "Upgrade" not in request.headers and request.path.partition("?")[0] == "/healthz":
-        response = connection.respond(http.HTTPStatus.OK, '{"ok": true}\n')
-        del response.headers["Content-Type"]
-        response.headers["Content-Type"] = "application/json"
-        return response
-    return None
-
-
 class Relay:
     def __init__(self, settings: Settings, log: Callable[[str], None] = _print):
         self.settings = settings
@@ -66,7 +52,7 @@ class Relay:
             self._handler,
             s.bind_host,
             s.bind_port,
-            process_request=_process_request,
+            process_request=self._process_request,
             select_subprotocol=select_subprotocol,
             compression=None,
             ping_interval=None,
@@ -92,12 +78,48 @@ class Relay:
     async def wait_closed(self) -> None:
         await self._server.wait_closed()
 
+    def _process_request(
+        self, connection: ServerConnection, request: Request
+    ) -> Response | None:
+        """Answer the health check, and decide who an upgrade request is from.
+
+        This is the only place the request path is read, and only to recognise
+        the health check. Nothing in the request chooses where the relay connects.
+        """
+        headers = request.headers
+        if "Upgrade" not in headers:
+            if request.path.partition("?")[0] == "/healthz":
+                response = connection.respond(http.HTTPStatus.OK, '{"ok": true}\n')
+                del response.headers["Content-Type"]
+                response.headers["Content-Type"] = "application/json"
+                return response
+            return None  # the library answers 426
+        s = self.settings
+        try:
+            connection.client = address.resolve(
+                connection.remote_address[0],
+                headers.get_all("X-Forwarded-For"),
+                headers.get_all("X-Forwarded-Proto"),
+                hops=s.trusted_proxy_hops,
+                allow_insecure=s.allow_insecure,
+            )
+        except address.NotEncrypted as exc:
+            self.log(f"[relay][security] refused: {exc}")
+            return connection.respond(http.HTTPStatus.FORBIDDEN, "connection must arrive over TLS\n")
+        except address.Refused as exc:
+            self.log(f"[relay][security] refused: {exc}")
+            return connection.respond(
+                http.HTTPStatus.FORBIDDEN, "client address could not be established\n"
+            )
+        return None
+
     async def _handler(self, ws: ServerConnection) -> None:
         self._active += 1
         try:
-            reader, writer = await asyncio.open_connection(
-                self.settings.game_host, self.settings.game_port
-            )
+            s = self.settings
+            reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
+            if s.handoff == "proxy-v1":
+                writer.write(handoff.proxy_v1(ws.client.address, s.game_port))
             try:
                 await self._copy(ws, reader, writer)
             finally:

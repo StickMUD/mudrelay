@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 CHUNK = 65536
+PREFIX = b"PROXY "
 
 
 class StubConn:
@@ -15,6 +16,7 @@ class StubConn:
         self.writer = writer
         self.received = bytearray()
         self.handoff: bytes | None = None
+        self._head: bytearray | None = bytearray()  # undecided leading bytes
         self.sent = 0
         self.closed = asyncio.Event()
         self._changed = asyncio.Event()
@@ -30,13 +32,34 @@ class StubConn:
                 data = await self.reader.read(CHUNK)
                 if not data:
                     break
-                self.received += data
+                self._take(data)
                 self._changed.set()
         except (ConnectionError, OSError):
             pass
         finally:
+            if self._head is not None:
+                self.received += self._head
+                self._head = None
             self.closed.set()
             self._changed.set()
+
+    def _take(self, data: bytes) -> None:
+        """Split a leading hand-off line from the stream; append the rest."""
+        if self._head is None:
+            self.received += data
+            return
+        self._head += data
+        head = self._head
+        if len(head) < len(PREFIX) and PREFIX.startswith(head):
+            return  # could still become "PROXY "
+        if head.startswith(PREFIX):
+            end = head.find(b"\r\n")
+            if end < 0:
+                return  # the line is not complete yet
+            self.handoff = bytes(head[: end + 2])
+            del head[: end + 2]
+        self.received += head
+        self._head = None
 
     def resume(self) -> None:
         self._reading.set()
