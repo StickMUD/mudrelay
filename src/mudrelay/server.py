@@ -4,20 +4,39 @@ from __future__ import annotations
 
 import asyncio
 import http
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 
 from websockets.asyncio.server import Server, ServerConnection, serve
 from websockets.exceptions import ConnectionClosed
 from websockets.http11 import Request, Response
+from websockets.typing import Subprotocol
 
 from . import config
 from .config import Settings
 
 CHUNK = 65536
 
+# All three mean "the full telnet stream in binary frames"
+# (https://mudstandards.org/websocket/), in the relay's order of preference.
+KNOWN_SUBPROTOCOLS = ("telnet.mudstandards.org", "telnet", "binary")
+
 
 def _print(line: str) -> None:
     print(line, flush=True)
+
+
+def select_subprotocol(
+    connection: ServerConnection, offered: Sequence[Subprotocol]
+) -> Subprotocol | None:
+    """The first known name the client offered, in the relay's order, or None.
+
+    A client that offers no name, or only names the relay does not know, is
+    still accepted with none selected: every case gets the same framing.
+    """
+    for name in KNOWN_SUBPROTOCOLS:
+        if name in offered:
+            return Subprotocol(name)
+    return None
 
 
 def _process_request(connection: ServerConnection, request: Request) -> Response | None:
@@ -48,6 +67,7 @@ class Relay:
             s.bind_host,
             s.bind_port,
             process_request=_process_request,
+            select_subprotocol=select_subprotocol,
             compression=None,
             ping_interval=None,
             max_size=None,
