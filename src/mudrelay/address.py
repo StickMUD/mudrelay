@@ -4,8 +4,11 @@ Forwarding headers are hearsay from whoever sent them. They are believed only
 from a loopback peer (the reverse proxy on this host), and within
 ``X-Forwarded-For`` only the element ``hops`` from the right: each appending
 proxy adds the address it saw to the right, so everything further left is
-whatever the client chose to send. Anything that does not match that shape is
-refused. There is no fallback to ``X-Real-IP`` or to the peer address.
+whatever the client chose to send. Empty elements are skipped before counting:
+a trusted proxy always appends a non-empty address, so an empty element can only
+sit in the client's part and skipping it cannot move the trusted position.
+Anything that does not match that shape is refused. There is no fallback to
+``X-Real-IP`` or to the peer address.
 
 Encryption comes from the last value of the last ``X-Forwarded-Proto`` line,
 which the adjacent proxy wrote, whatever ``hops`` is. With several proxies the
