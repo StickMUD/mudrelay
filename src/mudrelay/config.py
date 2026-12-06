@@ -14,7 +14,12 @@ KEYS: tuple[str, ...] = (
     "RELAY_BIND",
     "RELAY_GAME",
     "RELAY_ALLOW_NONLOOPBACK_BIND",
+    "RELAY_TRUSTED_PROXY_HOPS",
+    "RELAY_HANDOFF",
+    "RELAY_ALLOW_INSECURE",
 )
+
+HANDOFF_MODES = ("proxy-v1", "off")
 
 DEFAULT_BIND = "127.0.0.1:7710"
 
@@ -26,6 +31,9 @@ class Settings:
     game_host: str
     game_port: int
     allow_nonloopback_bind: bool = False
+    trusted_proxy_hops: int = 1
+    handoff: str = "proxy-v1"
+    allow_insecure: bool = False
 
 
 def is_loopback(host: str) -> bool:
@@ -95,12 +103,33 @@ def load(env: Mapping[str, str]) -> Settings:
             f"RELAY_BIND {bind_host} is not a loopback address; the relay belongs behind a "
             "reverse proxy on the same host. Set RELAY_ALLOW_NONLOOPBACK_BIND=1 to bind it anyway"
         )
+    hops_raw = _value(env, "RELAY_TRUSTED_PROXY_HOPS") or "1"
+    try:
+        hops = int(hops_raw)
+    except ValueError:
+        raise ValueError(
+            f"RELAY_TRUSTED_PROXY_HOPS must be a whole number of proxies, not {hops_raw!r}"
+        ) from None
+    if hops < 0:
+        raise ValueError(f"RELAY_TRUSTED_PROXY_HOPS must be 0 or more, not {hops}")
+    handoff = _value(env, "RELAY_HANDOFF") or "proxy-v1"
+    if handoff not in HANDOFF_MODES:
+        raise ValueError(f"RELAY_HANDOFF must be proxy-v1 or off, not {handoff!r}")
+    allow_insecure = _flag(env, "RELAY_ALLOW_INSECURE")
+    if hops == 0 and not allow_insecure:
+        raise ValueError(
+            "RELAY_TRUSTED_PROXY_HOPS=0 is direct mode, which trusts no proxy and so can "
+            "never see an encrypted client; it needs RELAY_ALLOW_INSECURE=1"
+        )
     return Settings(
         bind_host=bind_host,
         bind_port=bind_port,
         game_host=game_host,
         game_port=game_port,
         allow_nonloopback_bind=allow_nonloopback,
+        trusted_proxy_hops=hops,
+        handoff=handoff,
+        allow_insecure=allow_insecure,
     )
 
 
@@ -111,5 +140,20 @@ def warnings(settings: Settings) -> list[str]:
             f"RELAY_GAME host {settings.game_host} is not loopback: the stream and the "
             "hand-off would cross a network in the clear, and the game cannot check for a "
             "loopback peer"
+        )
+    if settings.trusted_proxy_hops == 0:
+        out.append(
+            "RELAY_TRUSTED_PROXY_HOPS=0 (direct mode): forwarding headers are ignored and "
+            "the socket peer is taken as the client; for development only"
+        )
+    if settings.allow_insecure:
+        out.append(
+            "RELAY_ALLOW_INSECURE=1: clients that did not arrive over TLS are accepted, so a "
+            "game must not treat the relay port as encrypted; for development only"
+        )
+    if settings.handoff == "off":
+        out.append(
+            "RELAY_HANDOFF=off: the game is not told the client's address, and the game "
+            "must not expect a PROXY line"
         )
     return out

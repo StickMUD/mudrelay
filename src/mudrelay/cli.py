@@ -77,6 +77,9 @@ def check(args: argparse.Namespace) -> int:
     print(f"RELAY_BIND: {_host_port(settings.bind_host, settings.bind_port)}")
     print(f"RELAY_GAME: {_host_port(settings.game_host, settings.game_port)}")
     print(f"RELAY_ALLOW_NONLOOPBACK_BIND: {int(settings.allow_nonloopback_bind)}")
+    print(f"RELAY_TRUSTED_PROXY_HOPS: {settings.trusted_proxy_hops}")
+    print(f"RELAY_HANDOFF: {settings.handoff}")
+    print(f"RELAY_ALLOW_INSECURE: {int(settings.allow_insecure)}")
     warnings = config.warnings(settings)
     for warning in warnings:
         print(f"  WARNING: {warning}")
