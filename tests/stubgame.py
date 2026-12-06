@@ -103,6 +103,7 @@ class StubGame:
         self.port = 0
         self.connections: list[StubConn] = []
         self.read = True
+        self.close_on_accept = False
         self._server: asyncio.Server | None = None
         self._returned = 0
         self._arrived = asyncio.Event()
@@ -112,8 +113,11 @@ class StubGame:
         self.port = self._server.sockets[0].getsockname()[1]
 
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        self.connections.append(StubConn(reader, writer, self.read))
+        conn = StubConn(reader, writer, self.read)
+        self.connections.append(conn)
         self._arrived.set()
+        if self.close_on_accept:
+            await conn.close()
 
     async def next_conn(self, timeout: float = 2.0) -> StubConn:
         async with asyncio.timeout(timeout):

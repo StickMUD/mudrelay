@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import http
+import signal
 from collections.abc import Callable, Sequence
 
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -15,6 +16,7 @@ from . import address, config, handoff
 from .config import Settings
 
 CHUNK = 65536
+GAME_CONNECT_TIMEOUT = 5
 
 # All three mean "the full telnet stream in binary frames"
 # (https://mudstandards.org/websocket/), in the relay's order of preference.
@@ -55,7 +57,11 @@ class Relay:
             process_request=self._process_request,
             select_subprotocol=select_subprotocol,
             compression=None,
-            ping_interval=None,
+            ping_interval=s.ping_interval,
+            ping_timeout=s.ping_timeout,
+            # A peer that does not answer a close within the ping timeout is as
+            # unresponsive as one that misses a ping; the library default is 10 s.
+            close_timeout=s.ping_timeout,
             max_size=None,
         )
         host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
@@ -122,7 +128,14 @@ class Relay:
         try:
             s = self.settings
             client = ws.client  # set by _process_request; read before contacting the game
-            reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
+            try:
+                async with asyncio.timeout(GAME_CONNECT_TIMEOUT):
+                    reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
+            except (OSError, TimeoutError) as exc:
+                game = f"[{s.game_host}]" if ":" in s.game_host else s.game_host
+                self.log(f"[relay] game unreachable at {game}:{s.game_port} ({type(exc).__name__})")
+                await ws.close(1011, "game unreachable")
+                return
             try:
                 if s.handoff == "proxy-v1":
                     writer.write(handoff.proxy_v1(client.address, s.game_port))
@@ -172,6 +185,13 @@ class Relay:
 
 
 async def run(settings: Settings) -> None:
+    """Run until SIGTERM or SIGINT, then close every connection (1001) and return."""
     relay = Relay(settings)
     await relay.start()
+    loop = asyncio.get_running_loop()
+    stopping: list[asyncio.Task] = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, lambda: stopping.append(asyncio.create_task(relay.close())))
     await relay.wait_closed()
+    if stopping:
+        await stopping[0]
