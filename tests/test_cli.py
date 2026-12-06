@@ -1,7 +1,12 @@
+import asyncio
+import os
+
 import pytest
 
 import mudrelay
 from mudrelay import cli
+
+from conftest import http_get, unused_port
 
 
 def test_env_file_parses_comments_export_and_quotes(tmp_path):
@@ -34,3 +39,70 @@ def test_a_command_is_required():
     with pytest.raises(SystemExit) as exc:
         cli.main([])
     assert exc.value.code == 2
+
+
+def _write_env(tmp_path, text: str) -> str:
+    f = tmp_path / "relay.env"
+    f.write_text(text)
+    return str(f)
+
+
+@pytest.fixture
+def clean_env(monkeypatch):
+    for key in [k for k in os.environ if k.startswith("RELAY_")]:
+        monkeypatch.delenv(key)
+
+
+async def test_check_ok(tmp_path, capsys, game, clean_env):
+    env_file = _write_env(tmp_path, f"RELAY_GAME=127.0.0.1:{game.port}\n")
+    assert await asyncio.to_thread(cli.main, ["check", "--env-file", env_file]) == 0
+    out = capsys.readouterr().out
+    assert "RELAY_BIND: 127.0.0.1:7710" in out
+    assert f"RELAY_GAME: 127.0.0.1:{game.port}" in out
+    assert f"game at 127.0.0.1:{game.port}: ok" in out
+    conn = await game.next_conn()
+    await asyncio.wait_for(conn.closed.wait(), 2)
+    assert conn.received == b""
+
+
+async def test_check_game_down(tmp_path, capsys, clean_env):
+    port = unused_port()
+    env_file = _write_env(tmp_path, f"RELAY_GAME=127.0.0.1:{port}\n")
+    assert await asyncio.to_thread(cli.main, ["check", "--env-file", env_file]) == 1
+    assert f"game at 127.0.0.1:{port}: unreachable" in capsys.readouterr().out
+
+
+async def test_check_warns(tmp_path, capsys, clean_env):
+    env_file = _write_env(tmp_path, "RELAY_GAME=192.0.2.5:4000\n")
+    assert await asyncio.to_thread(cli.main, ["check", "--env-file", env_file]) == 1
+    assert "  WARNING:" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("cmd", ["serve", "check"])
+def test_check_and_serve_reject_bad_config(cmd, tmp_path, capsys, clean_env):
+    env_file = _write_env(tmp_path, "RELAY_GAME=nope\n")
+    assert cli.main([cmd, "--env-file", env_file]) == 2
+    assert "[relay] configuration error: RELAY_GAME" in capsys.readouterr().err
+
+
+async def test_environment_beats_env_file(tmp_path, capsys, game, clean_env, monkeypatch):
+    env_file = _write_env(tmp_path, "RELAY_GAME=127.0.0.1:4000\n")
+    monkeypatch.setenv("RELAY_GAME", f"127.0.0.1:{game.port}")
+    await asyncio.to_thread(cli.main, ["check", "--env-file", env_file])
+    assert f"RELAY_GAME: 127.0.0.1:{game.port}" in capsys.readouterr().out
+
+
+async def test_serve_listens_and_reports_the_real_port(game, spawn_relay):
+    _, port = await spawn_relay({"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"})
+    status, _, _ = await http_get(port, "/healthz")
+    assert status == 200
+
+
+async def test_serve_bind_flag_overrides(game, spawn_relay):
+    _, port = await spawn_relay(
+        {"RELAY_BIND": "127.0.0.1:1", "RELAY_GAME": f"127.0.0.1:{game.port}"},
+        args=("--bind", "127.0.0.1:0"),
+    )
+    assert port != 1
+    status, _, _ = await http_get(port, "/healthz")
+    assert status == 200

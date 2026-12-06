@@ -3,9 +3,12 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
+import os
+import socket
 import sys
 
-from . import __version__
+from . import __version__, config, server
 
 
 def load_env_file(path: str) -> dict[str, str]:
@@ -40,14 +43,53 @@ def _read_env_file(args: argparse.Namespace) -> dict[str, str]:
         raise ValueError(f"cannot read --env-file {args.env_file}: {exc}") from None
 
 
-def _not_implemented(args: argparse.Namespace) -> int:
+def _settings(args: argparse.Namespace) -> config.Settings:
+    """Settings from the env file overlaid by the environment (the environment wins)."""
+    env = {**_read_env_file(args), **os.environ}
+    if getattr(args, "bind", None):
+        env["RELAY_BIND"] = args.bind
+    return config.load(env)
+
+
+def _host_port(host: str, port: int) -> str:
+    return f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+
+
+def serve(args: argparse.Namespace) -> int:
     try:
-        _read_env_file(args)
+        settings = _settings(args)
     except ValueError as exc:
         print(f"[relay] configuration error: {exc}", file=sys.stderr)
         return 2
-    print("[relay] not implemented yet", file=sys.stderr)
-    return 1
+    try:
+        asyncio.run(server.run(settings))
+    except KeyboardInterrupt:
+        pass
+    return 0
+
+
+def check(args: argparse.Namespace) -> int:
+    try:
+        settings = _settings(args)
+    except ValueError as exc:
+        print(f"[relay] configuration error: {exc}", file=sys.stderr)
+        return 2
+    print(f"RELAY_BIND: {_host_port(settings.bind_host, settings.bind_port)}")
+    print(f"RELAY_GAME: {_host_port(settings.game_host, settings.game_port)}")
+    print(f"RELAY_ALLOW_NONLOOPBACK_BIND: {int(settings.allow_nonloopback_bind)}")
+    warnings = config.warnings(settings)
+    for warning in warnings:
+        print(f"  WARNING: {warning}")
+    game = _host_port(settings.game_host, settings.game_port)
+    try:
+        # Connect and close without sending: the game sees a relay-port
+        # connection that ends before any hand-off, which it treats as a probe.
+        socket.create_connection((settings.game_host, settings.game_port), timeout=3).close()
+    except OSError as exc:
+        print(f"game at {game}: unreachable ({type(exc).__name__})")
+        return 1
+    print(f"game at {game}: ok")
+    return 1 if warnings else 0
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -61,11 +103,11 @@ def main(argv: list[str] | None = None) -> int:
     s = sub.add_parser("serve", help="run the loopback listener")
     s.add_argument("--env-file", help="KEY=VALUE file to load (values already in the environment win)")
     s.add_argument("--bind", help="host:port to listen on (default RELAY_BIND or 127.0.0.1:7710)")
-    s.set_defaults(func=_not_implemented)
+    s.set_defaults(func=serve)
 
     c = sub.add_parser("check", help="validate configuration and confirm the game port answers")
     c.add_argument("--env-file", help="KEY=VALUE file to load (values already in the environment win)")
-    c.set_defaults(func=_not_implemented)
+    c.set_defaults(func=check)
 
     args = ap.parse_args(argv)
     return args.func(args)
