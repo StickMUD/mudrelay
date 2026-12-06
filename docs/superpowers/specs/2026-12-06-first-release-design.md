@@ -276,6 +276,15 @@ at least one known name or offer no list at all.
   closes a client that has not answered within `RELAY_PING_TIMEOUT`. The game
   socket is then closed and the disconnect is logged as `ping-timeout`.
   An interval of 0 turns pings off.
+- **A client that stops reading.** The library's ping waits behind output the
+  client is not reading, so it cannot catch a client that vanished while the
+  game keeps talking. The relay gives each write to the client
+  `RELAY_PING_INTERVAL` plus `RELAY_PING_TIMEOUT` (the timeout alone when pings
+  are off), then drops the TCP connection without a close frame, which would
+  only queue behind the unread output.
+- **Client leaves first.** Bytes the client sent before leaving are still
+  delivered: the game gets `RELAY_PING_TIMEOUT` to take them before its socket
+  is closed.
 - **Backpressure.** Each copy loop reads one chunk, then waits until it has
   been written before reading the next. A slow client blocks the send, so the
   relay stops reading the game and the kernel buffer pushes back on it. A slow
@@ -290,7 +299,9 @@ at least one known name or offer no list at all.
   documented: it needs sustained input into a game that has stopped reading.
 - **Shutdown.** `SIGTERM` and `SIGINT` close the listener, close every
   WebSocket with `1001`, close the game sockets, wait for the handlers, and
-  exit 0.
+  exit 0. Connections still open after `RELAY_PING_TIMEOUT` are dropped, so a
+  client that is not reading cannot hold shutdown up. A service manager's stop
+  timeout should allow twice `RELAY_PING_TIMEOUT`.
 - **No half-close.** When either side ends, both end.
 
 ### Limits (R19 to R21)

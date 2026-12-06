@@ -46,7 +46,7 @@ class Relay:
         self.settings = settings
         self.log = log
         self._server: Server | None = None
-        self._active = 0
+        self._clients: set[ServerConnection] = set()
 
     async def start(self) -> None:
         s = self.settings
@@ -75,11 +75,20 @@ class Relay:
 
     @property
     def active(self) -> int:
-        return self._active
+        return len(self._clients)
 
     async def close(self) -> None:
         self._server.close()
-        await self._server.wait_closed()
+        try:
+            async with asyncio.timeout(self.settings.ping_timeout):
+                await self._server.wait_closed()
+        except TimeoutError:
+            # A client that is not reading never takes the 1001 close frame,
+            # and the library waits for the frame to be written before its own
+            # close timeout starts.
+            for ws in self._clients:
+                ws.transport.abort()
+            await self._server.wait_closed()
 
     async def wait_closed(self) -> None:
         await self._server.wait_closed()
@@ -124,7 +133,7 @@ class Relay:
         return None
 
     async def _handler(self, ws: ServerConnection) -> None:
-        self._active += 1
+        self._clients.add(ws)
         try:
             s = self.settings
             client = ws.client  # set by _process_request; read before contacting the game
@@ -149,14 +158,25 @@ class Relay:
                 else:
                     writer.close()
         finally:
-            self._active -= 1
+            self._clients.discard(ws)
 
     async def _copy(
         self, ws: ServerConnection, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        s = self.settings
+        # The longest keepalive lets a silent client live. The library's ping
+        # waits behind a send the client is not reading, so it cannot enforce it.
+        send_limit = (s.ping_interval or 0) + s.ping_timeout
+
         async def game_to_client() -> None:
             while data := await reader.read(CHUNK):
-                await ws.send(data)
+                try:
+                    async with asyncio.timeout(send_limit):
+                        await ws.send(data)
+                except TimeoutError:
+                    # A close frame would queue behind the data it is not reading.
+                    ws.transport.abort()
+                    return
 
         async def client_to_game() -> None:
             while True:
@@ -166,13 +186,15 @@ class Relay:
         # The third waiter matters: when the game has stopped reading and sends
         # nothing, one copy loop is blocked in drain() and the other in read(),
         # and neither would notice the client leaving.
-        tasks = [
-            asyncio.create_task(game_to_client()),
-            asyncio.create_task(client_to_game()),
-            asyncio.create_task(ws.wait_closed()),
-        ]
+        to_game = asyncio.create_task(client_to_game())
+        client_gone = asyncio.create_task(ws.wait_closed())
+        tasks = [asyncio.create_task(game_to_client()), to_game, client_gone]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if client_gone.done() and not to_game.done():
+                # Frames the client sent before it left are still queued; give
+                # the game the ping timeout to take them.
+                await asyncio.wait([to_game], timeout=s.ping_timeout)
         finally:
             for task in tasks:
                 task.cancel()

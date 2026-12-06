@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import os
 import signal
+from types import SimpleNamespace
 
 import pytest
 from websockets.exceptions import ConnectionClosedError, ConnectionClosedOK
@@ -145,7 +146,7 @@ async def test_client_leaves_while_game_is_stalled(game, make_relay):
     # client's socket, so the client leaving is only noticed when a ping goes
     # unanswered (design: "Known interaction").
     game.read = False
-    relay = await make_relay(RELAY_PING_INTERVAL="2", RELAY_PING_TIMEOUT="2")
+    relay = await make_relay(RELAY_PING_INTERVAL="1", RELAY_PING_TIMEOUT="1")
     ws = await client(relay)
     conn = await game.next_conn()
     sent = 0
@@ -165,6 +166,46 @@ async def test_client_leaves_while_game_is_stalled(game, make_relay):
     await eventually(lambda: relay.active == 0, timeout=5)
     conn.resume()
     await asyncio.wait_for(conn.closed.wait(), 2)
+
+
+async def _chatter(conn) -> None:
+    """Send game output until the relay goes away."""
+    try:
+        while True:
+            await conn.send(b"room output\r\n" * 4096)
+    except (ConnectionError, OSError):
+        pass
+
+
+@pytest.mark.parametrize(
+    "env",
+    [FAST_PINGS, {"RELAY_PING_INTERVAL": "0", "RELAY_PING_TIMEOUT": "0.2"}],
+    ids=["pings-on", "pings-off"],
+)
+async def test_client_that_stops_reading_is_dropped(game, make_relay, env):
+    # The client vanished while the game keeps talking: the relay's buffer to
+    # the client fills, and the library's ping and close both wait behind it.
+    relay = await make_relay(**env)
+    _, writer = await raw_ws(relay)
+    conn = await game.next_conn()
+    task = asyncio.create_task(_chatter(conn))
+    try:
+        await asyncio.wait_for(conn.closed.wait(), 3)
+        await eventually(lambda: relay.active == 0)
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        writer.transport.abort()
+
+
+async def test_client_close_delivers_everything(game, make_relay):
+    relay = await make_relay()
+    payload = os.urandom(8 * MIB)
+    async with client(relay) as ws:
+        conn = await game.next_conn()
+        await ws.send(payload)
+    await asyncio.wait_for(conn.closed.wait(), 5)
+    assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
 
 
 async def test_close_sends_1001(game, make_relay):
@@ -199,3 +240,25 @@ async def test_sigterm_closes_cleanly(game, spawn_relay):
             await ws.recv()
         assert ws.close_code == 1001
     assert await asyncio.wait_for(proc.wait(), 5) == 0
+
+
+async def test_sigterm_with_a_client_that_stops_reading(game, spawn_relay):
+    # Pings stay at the 30 s default, so only the shutdown bound can end this.
+    proc, port = await spawn_relay(
+        {
+            "RELAY_BIND": "127.0.0.1:0",
+            "RELAY_GAME": f"127.0.0.1:{game.port}",
+            "RELAY_PING_TIMEOUT": "0.5",
+        }
+    )
+    _, writer = await raw_ws(SimpleNamespace(port=port))
+    conn = await game.next_conn()
+    task = asyncio.create_task(_chatter(conn))
+    try:
+        await _until_stalled(lambda: conn.sent, quiet=0.2)
+        proc.send_signal(signal.SIGTERM)
+        assert await asyncio.wait_for(proc.wait(), 5) == 0
+    finally:
+        task.cancel()
+        await asyncio.gather(task, return_exceptions=True)
+        writer.transport.abort()
