@@ -1,0 +1,55 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "mudrelay"
+dynamic = ["version"]
+description = "WebSocket relay that carries a telnet MUD's byte stream to browser clients"
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+requires-python = ">=3.11"
+authors = [{ name = "StickMUD Entertainment, LLC", email = "support@stickmud.com" }]
+keywords = ["mud", "websocket", "telnet", "relay", "proxy", "gmcp"]
+classifiers = [
+  "Development Status :: 3 - Alpha",
+  "Environment :: No Input/Output (Daemon)",
+  "Framework :: AsyncIO",
+  "Intended Audience :: System Administrators",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Games/Entertainment :: Multi-User Dungeons (MUD)",
+  "Topic :: Internet :: Proxy Servers",
+]
+dependencies = ["websockets>=17"]
+
+[project.optional-dependencies]
+dev = ["ruff>=0.6", "pytest>=8", "pytest-asyncio>=0.24", "build", "twine"]
+
+[project.urls]
+Homepage = "https://github.com/StickMUD/mudrelay"
+Documentation = "https://github.com/StickMUD/mudrelay/tree/main/docs"
+Issues = "https://github.com/StickMUD/mudrelay/issues"
+Standard = "https://mudstandards.org/websocket/"
+
+[project.scripts]
+mudrelay = "mudrelay.cli:main"
+
+[tool.setuptools.dynamic]
+version = { attr = "mudrelay.__version__" }
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
