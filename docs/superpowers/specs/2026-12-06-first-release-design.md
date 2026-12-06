@@ -183,8 +183,11 @@ that terminates TLS, as in the shipped configs, the header is the client's
 own scheme. With more than one hop (a CDN in front of nginx, say) the adjacent
 proxy sees only the leg from the edge, so `docs/deploy.md` requires the
 operator to make the edge refuse plain HTTP and to have the inner proxy pass
-the edge's scheme through. The relay does not try to verify this, just as it
-cannot verify the hop count.
+the edge's scheme through. It also requires the inner proxy to accept
+connections only from the proxy in front of it. A client that can reach the
+inner proxy directly can put any address it likes at the position the relay
+reads, and any scheme it likes in `X-Forwarded-Proto`. The relay does not try
+to verify either requirement, just as it cannot verify the hop count.
 
 ### Hand-off (R10, R11)
 
@@ -244,6 +247,12 @@ their own parser against the same file.
 8. With `RELAY_ALLOW_INSECURE` off (the default), every relayed connection
    arrived encrypted. A game that relies on this must never run its relay
    with that switch on.
+9. With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
+   port are the telnet stream, every player's address is the loopback peer,
+   and the game must skip points 2 to 4. The relay and the game have to agree
+   on this setting: a game that expects the line will reject the first
+   command it receives, and a game that does not expect it will treat the
+   line as player input.
 
 ### Subprotocols (R5, R6)
 
@@ -255,6 +264,11 @@ accepted with none selected. All cases get the same framing.
 
 The library's default selection rejects the last two cases, so the relay
 supplies its own selector.
+
+Accepting a client that offered only unknown names helps non-browser clients
+only. A browser that offered a list fails the connection itself when the
+response selects none, so `docs/protocol.md` tells browser clients to offer
+at least one known name or offer no list at all.
 
 ### Lifetime, pings and backpressure (R13 to R18)
 
@@ -287,6 +301,8 @@ supplies its own selector.
 - `RELAY_MAX_CONNECTIONS_PER_ADDRESS` caps them per client. An IPv4 client is
   counted by address. An IPv6 client is counted by its /64, since one
   subscriber normally holds a whole /64 and could otherwise sidestep the cap.
+  An IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is first converted to IPv4,
+  as it is for the hand-off, and counted as an IPv4 client.
   The hand-off still carries the full address.
 - `RELAY_DENY_ORIGINS` is a comma-separated list of exact origins, compared
   case-insensitively. Empty by default: any origin, and no origin, is
