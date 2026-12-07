@@ -8,9 +8,9 @@ from __future__ import annotations
 
 import ipaddress
 import math
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 KEYS: tuple[str, ...] = (
     "RELAY_BIND",
@@ -32,8 +32,7 @@ HANDOFF_MODES = ("proxy-v1", "off")
 
 DEFAULT_BIND = "127.0.0.1:7710"
 
-# What a browser sends: scheme://host[:port], lowercased here, never a path.
-ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/?#@\s]+")
+DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
 
 
 @dataclass(frozen=True)
@@ -106,6 +105,29 @@ def _count(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
+def _is_origin(entry: str) -> bool:
+    """True if the lowercased ``entry`` is written exactly as a browser sends ``Origin``."""
+    if entry == "null":
+        return True
+    try:
+        parts = urlsplit(entry)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    if not parts.scheme or not host or not host.isascii() or any(c.isspace() for c in host):
+        return False
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        pass
+    else:
+        host = f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+    if port is not None and port == DEFAULT_PORTS.get(parts.scheme):
+        return False  # a browser leaves the scheme's default port out
+    return entry == f"{parts.scheme}://{host}" + ("" if port is None else f":{port}")
+
+
 def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
     """Split ``host:port`` or ``[v6]:port``."""
     if raw.startswith("["):
@@ -126,7 +148,7 @@ def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
     if not host:
         raise ValueError(f"{name} has no host: {raw!r}")
     if any(c.isspace() for c in host):
-        raise ValueError(f"{name} host must not contain spaces: {raw!r}")
+        raise ValueError(f"{name} host must not contain whitespace: {raw!r}")
     if not (port_s.isascii() and port_s.isdigit()):
         raise ValueError(f"{name} port must be a number, not {port_s!r}")
     port = int(port_s)
@@ -170,10 +192,11 @@ def load(env: Mapping[str, str]) -> Settings:
     deny_origins = set()
     for entry in _value(env, "RELAY_DENY_ORIGINS").split(","):
         origin = entry.strip().lower()
-        if origin and origin != "null" and not ORIGIN.fullmatch(origin):
+        if origin and not _is_origin(origin):
             raise ValueError(
-                f"RELAY_DENY_ORIGINS entry {entry.strip()!r} is not an origin; write "
-                "scheme://host or scheme://host:port, with no path or trailing slash"
+                f"RELAY_DENY_ORIGINS entry {entry.strip()!r} is not an origin as a browser "
+                "sends it; write scheme://host or scheme://host:port, or null, with no path, "
+                "a punycode host and no default port such as :443"
             )
         if origin:
             deny_origins.add(origin)
