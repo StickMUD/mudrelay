@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -30,6 +31,9 @@ KEYS: tuple[str, ...] = (
 HANDOFF_MODES = ("proxy-v1", "off")
 
 DEFAULT_BIND = "127.0.0.1:7710"
+
+# What a browser sends: scheme://host[:port], lowercased here, never a path.
+ORIGIN = re.compile(r"[a-z][a-z0-9+.-]*://[^/?#@\s]+")
 
 
 @dataclass(frozen=True)
@@ -121,10 +125,11 @@ def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
             raise ValueError(f"{name} must put an IPv6 address in brackets, as [address]:port, not {raw!r}")
     if not host:
         raise ValueError(f"{name} has no host: {raw!r}")
-    try:
-        port = int(port_s)
-    except ValueError:
-        raise ValueError(f"{name} port must be a number, not {port_s!r}") from None
+    if any(c.isspace() for c in host):
+        raise ValueError(f"{name} host must not contain spaces: {raw!r}")
+    if not (port_s.isascii() and port_s.isdigit()):
+        raise ValueError(f"{name} port must be a number, not {port_s!r}")
+    port = int(port_s)
     if not min_port <= port <= 65535:
         raise ValueError(f"{name} port must be {min_port} to 65535, not {port}")
     return host, port
@@ -162,6 +167,16 @@ def load(env: Mapping[str, str]) -> Settings:
             "RELAY_TRUSTED_PROXY_HOPS=0 is direct mode, which trusts no proxy and so can "
             "never see an encrypted client; it needs RELAY_ALLOW_INSECURE=1"
         )
+    deny_origins = set()
+    for entry in _value(env, "RELAY_DENY_ORIGINS").split(","):
+        origin = entry.strip().lower()
+        if origin and origin != "null" and not ORIGIN.fullmatch(origin):
+            raise ValueError(
+                f"RELAY_DENY_ORIGINS entry {entry.strip()!r} is not an origin; write "
+                "scheme://host or scheme://host:port, with no path or trailing slash"
+            )
+        if origin:
+            deny_origins.add(origin)
     return Settings(
         bind_host=bind_host,
         bind_port=bind_port,
@@ -176,9 +191,7 @@ def load(env: Mapping[str, str]) -> Settings:
         max_message_bytes=_count(env, "RELAY_MAX_MESSAGE_BYTES", 65536),
         max_connections=_count(env, "RELAY_MAX_CONNECTIONS", 500),
         max_connections_per_address=_count(env, "RELAY_MAX_CONNECTIONS_PER_ADDRESS", 8),
-        deny_origins=frozenset(
-            o.strip().lower() for o in _value(env, "RELAY_DENY_ORIGINS").split(",") if o.strip()
-        ),
+        deny_origins=frozenset(deny_origins),
         compression=_flag(env, "RELAY_COMPRESSION"),
         unknown_keys=tuple(sorted(k for k in env if k.startswith("RELAY_") and k not in KEYS)),
     )

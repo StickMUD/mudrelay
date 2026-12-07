@@ -82,7 +82,7 @@ All settings are environment variables; `--env-file` loads a `KEY=VALUE` file
 | `RELAY_MAX_MESSAGE_BYTES` | `65536` | Largest single client message. |
 | `RELAY_MAX_CONNECTIONS` | `500` | Simultaneous connections in total. |
 | `RELAY_MAX_CONNECTIONS_PER_ADDRESS` | `8` | Simultaneous connections per client address (per /64 for IPv6). |
-| `RELAY_DENY_ORIGINS` | empty | Comma-separated origins to refuse. |
+| `RELAY_DENY_ORIGINS` | empty | Comma-separated origins to refuse, each `scheme://host[:port]` or `null`. |
 | `RELAY_COMPRESSION` | `0` | `1` offers `permessage-deflate`. |
 
 The relay refuses to start, with `[relay] configuration error: ...` and exit
