@@ -37,16 +37,32 @@ jobs:
       - run: pip install build twine && python -m build && twine check dist/*
       - uses: actions/upload-artifact@v4
         with: { name: dist, path: dist/ }
+  # Only the PyPI upload runs with id-token: write, which a trusted publisher
+  # exchanges for an upload token. The GitHub release is a separate job
+  # without it.
   publish:
     needs: build
     runs-on: ubuntu-latest
     environment: pypi
     permissions:
       id-token: write
-      contents: write
     steps:
       - uses: actions/download-artifact@v4
         with: { name: dist, path: dist/ }
       - uses: pypa/gh-action-pypi-publish@release/v1
-      - uses: softprops/action-gh-release@v2
-        with: { files: dist/* }
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - name: Create the GitHub release with the built files
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: >-
+          gh release create "$GITHUB_REF_NAME" dist/*
+          --verify-tag --title "$GITHUB_REF_NAME"
+          --notes "See CHANGELOG.md for what changed."
