@@ -261,6 +261,7 @@ class Relay:
         # waits behind a send the client is not reading, so it cannot enforce it.
         send_limit = (s.ping_interval or 0) + s.ping_timeout
         stalled = False
+        held_open = False
 
         async def game_to_client() -> None:
             nonlocal stalled
@@ -317,7 +318,7 @@ class Relay:
                         writer.close()
                         await writer.wait_closed()
                 except OSError:  # TimeoutError included
-                    pass
+                    held_open = True
         finally:
             for task in tasks:
                 task.cancel()
@@ -341,6 +342,8 @@ class Relay:
                 return "ping-timeout"
             if sent.code not in (1000, 1001):
                 return f"error (close {sent.code})"
+        if held_open:
+            return "game-held-open"  # the client's last bytes may not have reached the game
         return "client-closed"
 
 

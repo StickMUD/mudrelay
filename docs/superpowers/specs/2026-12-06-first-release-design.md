@@ -291,7 +291,7 @@ at least one known name or offer no list at all.
   kernel discard what the game has not read yet. The game gets
   `RELAY_PING_TIMEOUT` for all of this, then its socket is closed. Whatever a
   game that is not reading has left untaken when that time runs out is
-  dropped.
+  dropped, and the disconnect line says `game-held-open`.
 - **Backpressure.** Each copy loop reads one chunk, then waits until it has
   been written before reading the next. A slow client blocks the send, so the
   relay stops reading the game and the kernel buffer pushes back on it. A slow
@@ -344,13 +344,18 @@ Plain lines on stdout, flushed, prefixed `[relay]`, in `key=value` form.
   line is not counted.
 - `reason` is one of `client-closed`, `game-closed`, `game-unreachable`,
   `ping-timeout`, `message-too-big`, `cap-total`, `cap-address`, `shutdown`,
-  `error`. A reset from the game socket counts as `game-closed`. A client
+  `error`, `game-held-open`. A reset from the game socket counts as
+  `game-closed`. `game-held-open` takes the place of `client-closed` when the
+  client left first and the game then failed to close within
+  `RELAY_PING_TIMEOUT`, or reset the connection while the relay waited: the
+  client's last bytes may not have reached the game. A client
   dropped because it stopped reading counts as `ping-timeout`: one send to it
   waited as long as keepalive lets a silent client live (ping interval plus
   ping timeout). `error` is followed by the exception
   class in parentheses, or by `close N` when the library closed the
   connection with code N for a protocol fault. A client's own close code is
-  never taken as the reason: whatever code it sends, it is `client-closed`.
+  never taken as the reason: whatever code it sends, it is `client-closed`
+  or `game-held-open`.
 - `Origin` and anything else taken from the request is logged through `repr`
   and truncated, so a header cannot forge a log line.
 - The `websockets` library logs through the standard `logging` module, and at

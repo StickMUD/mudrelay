@@ -103,6 +103,14 @@ async def _message_too_big(game, make_relay):
         await until_closed(ws)
 
 
+async def _game_held_open(game, make_relay):
+    game.close_on_eof = False
+    relay = await make_relay(RELAY_PING_TIMEOUT="0.5")
+    async with client(relay):
+        await game.next_conn()
+    await eventually(lambda: relay.active == 0, timeout=3)
+
+
 async def _cap_total(game, make_relay):
     relay = await make_relay(RELAY_MAX_CONNECTIONS="1")
     async with client(relay):
@@ -132,6 +140,7 @@ SCENARIOS = {
     "game-unreachable": _game_unreachable,
     "ping-timeout": _ping_timeout,
     "message-too-big": _message_too_big,
+    "game-held-open": _game_held_open,
     "cap-total": _cap_total,
     "cap-address": _cap_address,
     "shutdown": _shutdown,
