@@ -279,7 +279,7 @@ async def test_game_that_stays_open_after_the_client_leaves_is_let_go(game, make
     finally:
         chatter.cancel()
     assert conn.received == b"quit\r\n"
-    assert any("disconnect" in line and "reason=client-closed" in line for line in lines)
+    assert any("disconnect" in line and "reason=game-held-open" in line for line in lines)
 
 
 async def test_shutdown_with_a_stopped_client_and_a_game_that_ignores_eof(game, make_relay):

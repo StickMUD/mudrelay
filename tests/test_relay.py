@@ -155,7 +155,7 @@ def _open_fds() -> int:
     return len(os.listdir("/dev/fd"))
 
 
-async def test_client_leaving_a_stalled_game_releases_the_game_socket(game, make_relay):
+async def test_client_leaving_a_stalled_game_releases_the_game_socket(game, make_relay, lines):
     game.read = False
     # The game gets the ping timeout to take what the client sent before leaving.
     relay = await make_relay(RELAY_PING_TIMEOUT="0.5", RELAY_MAX_MESSAGE_BYTES=str(16 * 1024 * 1024))
@@ -171,3 +171,5 @@ async def test_client_leaving_a_stalled_game_releases_the_game_socket(game, make
     # Only the stub game's own end of the socket should remain open.
     await eventually(lambda: _open_fds() == before + 1)
     conn.resume()
+    # The client's bytes never reached the game, and the log says so.
+    assert any(line.endswith(" reason=game-held-open") for line in lines), lines

@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import re
+import socket
+import struct
 import sys
 from contextlib import suppress
 
@@ -103,6 +105,29 @@ async def _message_too_big(game, make_relay):
         await until_closed(ws)
 
 
+async def _game_held_open(game, make_relay):
+    game.close_on_eof = False
+    relay = await make_relay(RELAY_PING_TIMEOUT="0.5")
+    async with client(relay):
+        await game.next_conn()
+    await eventually(lambda: relay.active == 0, timeout=3)
+
+
+async def test_game_reset_after_the_client_leaves_is_game_closed(game, make_relay, lines):
+    # Not game-held-open: the game ended the connection itself, well within
+    # RELAY_PING_TIMEOUT. A reset from the game counts as game-closed.
+    game.close_on_eof = False
+    relay = await make_relay()
+    async with client(relay):
+        conn = await game.next_conn()
+    await asyncio.wait_for(conn.closed.wait(), 2)  # the game saw end-of-file
+    sock = conn.writer.get_extra_info("socket")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    conn.writer.close()  # with linger 0, a reset
+    await eventually(lambda: reasons(lines), timeout=3)
+    assert reasons(lines) == ["game-closed"], lines
+
+
 async def _cap_total(game, make_relay):
     relay = await make_relay(RELAY_MAX_CONNECTIONS="1")
     async with client(relay):
@@ -132,6 +157,7 @@ SCENARIOS = {
     "game-unreachable": _game_unreachable,
     "ping-timeout": _ping_timeout,
     "message-too-big": _message_too_big,
+    "game-held-open": _game_held_open,
     "cap-total": _cap_total,
     "cap-address": _cap_address,
     "shutdown": _shutdown,
@@ -147,6 +173,19 @@ async def run_scenario(name, game, make_relay, lines) -> None:
 async def test_reason(name, game, make_relay, lines):
     await run_scenario(name, game, make_relay, lines)
     assert name in reasons(lines), lines
+
+
+@pytest.mark.parametrize("name", ["shutdown", "message-too-big", "ping-timeout"])
+async def test_a_game_held_open_does_not_hide_why_the_connection_ended(
+    name, game, make_relay, lines
+):
+    game.close_on_eof = False
+
+    def short_grace(**env):
+        return make_relay(**{"RELAY_PING_TIMEOUT": "0.5", **env})
+
+    await run_scenario(name, game, short_grace, lines)
+    assert reasons(lines) == [name], lines
 
 
 @pytest.mark.parametrize("name", SCENARIOS)
