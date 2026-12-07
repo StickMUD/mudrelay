@@ -24,8 +24,8 @@ for the `sudo -u` invocation to find it. (`pip install --user` is refused on
 Debian 12+ and Ubuntu 23.04+, whose system Python is externally managed.)
 
 That install puts the entry point at `/home/mudrelay/.local/bin/mudrelay`, which
-is where the shipped systemd unit expects it. It is on the `mudrelay` user's
-`PATH`, not on yours: every later command in this guide either runs as root or
+is where the shipped systemd unit expects it. It is usually on
+no one's `PATH`, so every later command in this guide either runs as root or
 names that path in full.
 
 The relay keeps no state, so there is no data directory to provision.
@@ -69,8 +69,12 @@ block the port at the firewall for everything but loopback. With `nftables`,
 for a relay port of 4000:
 
 ```bash
-sudo nft add rule inet filter input iifname != "lo" tcp dport 4000 drop
+sudo nft insert rule inet filter input iifname != "lo" tcp dport 4000 drop
 ```
+
+`insert` puts the rule ahead of any `accept` already in the chain. A rule added
+this way lasts until the next reboot; add the same rule to your saved ruleset
+(`/etc/nftables.conf` on Debian) to keep it.
 
 or with `ufw`, which already allows loopback traffic:
 
@@ -203,17 +207,21 @@ typically `/etc/apache2/sites-available/mud.example-le-ssl.conf`. Find it with
 `sudo apache2ctl -S`:
 
 ```apache
+RequestHeader unset X-Forwarded-For
 ProxyAddHeaders On
 RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"
 ProxyPass /ws http://127.0.0.1:7710/ws upgrade=websocket timeout=3600
 SetEnvIf Request_URI "^/ws" relay_nolog
 ```
 
-`ProxyAddHeaders On` is `mod_proxy`'s default, and it is what appends the client
-to `X-Forwarded-For`. It is stated explicitly because turning it `Off`, a common
-privacy hardening, strips the forwarding headers, and the relay then refuses
-every client. The `RequestHeader` line reports the scheme the client actually
-used and replaces any value the client sent.
+`ProxyAddHeaders On` is `mod_proxy`'s default, and it is what appends the
+client's real address to `X-Forwarded-For`. Turning it `Off`, a common privacy
+hardening, stops Apache adding it, and Apache then passes on whatever
+`X-Forwarded-For` the client sent: the client would choose the address the game
+sees. The `RequestHeader unset` line above it drops the client's header first,
+so the only address is the one Apache appends, and with `Off` the relay finds
+none and refuses every client instead. The `X-Forwarded-Proto` line reports the
+scheme the client actually used and replaces any value the client sent.
 
 Also keep these requests out of the access log. Web clients may carry a sign-in
 token in the query string, and the vhost's `CustomLog` records the request line
@@ -247,6 +255,8 @@ Then:
 - set `RELAY_TRUSTED_PROXY_HOPS` to the number of proxies that append to
   `X-Forwarded-For`, counting exactly. Too low and every client gets a proxy's
   address; too high and the relay reads an element the client wrote;
+- on Apache, remove the `RequestHeader unset X-Forwarded-For` line, which would
+  also drop the outer proxy's hop;
 - make the outermost proxy refuse plain HTTP, so every client arrived over TLS;
 - have the inner proxy pass the outer proxy's `X-Forwarded-Proto` through
   instead of writing its own `$scheme`, which would say `http` for the leg
@@ -285,6 +295,7 @@ the connection ends. The game should see the client's real address, not
 | Symptom | Check |
 |---------|-------|
 | Every client is refused; `[relay][security] refused: no X-Forwarded-For address from the proxy` | The proxy is not adding the header. On Apache, `ProxyAddHeaders` must be `On`. |
+| `[relay][security] refused: no X-Forwarded-Proto from the proxy` | The proxy block is missing its `X-Forwarded-Proto` line (`proxy_set_header` in nginx, `RequestHeader set` in Apache). |
 | `[relay][security] refused: X-Forwarded-Proto is 'http', not https or wss` | The proxy block is in a plain-HTTP server or vhost, or an inner proxy writes its own scheme (see "More than one proxy"). |
 | `[relay][security] refused: peer ... is not loopback` | Something other than a proxy on this host reached the relay. |
 | Clients close with `1011 game unreachable` | The game is down, or `RELAY_GAME` names the wrong port. `mudrelay check` tests it. |
@@ -309,7 +320,7 @@ To relay to a second game, or to a test port of the same one, run a second
 relay with its own env file and listener port:
 
 ```bash
-sudo cp /etc/mudrelay/.env /etc/mudrelay/test.env      # then set RELAY_BIND=127.0.0.1:7711 and RELAY_GAME
+sudo cp -p /etc/mudrelay/.env /etc/mudrelay/test.env   # then set RELAY_BIND=127.0.0.1:7711 and RELAY_GAME
 sudo sed 's|/etc/mudrelay/.env|/etc/mudrelay/test.env|; s|SyslogIdentifier=mudrelay|SyslogIdentifier=mudrelay-test|' \
   /etc/systemd/system/mudrelay.service | sudo tee /etc/systemd/system/mudrelay-test.service
 sudo systemctl daemon-reload && sudo systemctl enable --now mudrelay-test

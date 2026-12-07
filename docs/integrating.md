@@ -90,9 +90,8 @@ on close(conn):
 ```
 
 Run your parser against every `line` in
-[handoff-vectors.json](handoff-vectors.json). Each one must parse to the
-address shown in [protocol.md](protocol.md#examples) with no field other than
-the third used.
+[handoff-vectors.json](handoff-vectors.json). Each one must parse, and must
+yield exactly its third field as the client's address.
 
 A strict IPv4 check (four decimal parts, 0 to 255, no leading zeros) is enough
 for field 3 of a `TCP4` line, because the relay writes only canonical forms. An

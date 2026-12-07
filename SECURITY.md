@@ -12,12 +12,15 @@ vulnerability in mudrelay.
 The client's address is read from `X-Forwarded-For` only when the socket peer is
 loopback, and only the element `RELAY_TRUSTED_PROXY_HOPS` from the right: the
 hop your own proxy appended. It therefore assumes proxies that *append* to the
-header, which both shipped configs do; the Apache one relies on `mod_proxy`'s
-`ProxyAddHeaders`, which it states must stay `On`. Miscounting the hops is a
-misconfiguration, not a vulnerability, but the relay will not fail open on one:
-a request whose header does not have an address at that position is refused
-and logged with a `[relay][security]` prefix, never relayed with the loopback
-peer's address.
+header, which both shipped configs do. A proxy that passes the client's header
+through untouched lets the client choose its own address; the Apache config
+drops the client's header before `mod_proxy` appends the real one, so that
+turning `ProxyAddHeaders` off makes the relay refuse clients rather than
+believe them. Miscounting the hops is a misconfiguration, not a vulnerability:
+too low a count gives every client a proxy's address, and too high a count
+lets a client that pads the header choose its own. A request whose header does
+not reach the configured position is refused and logged with a
+`[relay][security]` prefix, never relayed with the loopback peer's address.
 
 By default the relay refuses any client whose proxy does not report `https` in
 `X-Forwarded-Proto`, so a game may treat every relayed connection as encrypted.

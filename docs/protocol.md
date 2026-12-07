@@ -77,9 +77,11 @@ body is one line of text.
 | Status | Body | When |
 |---|---|---|
 | `403` | `client address could not be established` | The proxy in front of the relay did not say who the client is in a form the relay accepts. An operator problem. |
-| `403` | `connection must arrive over TLS` | The client connected with `ws://`, not `wss://`. Use `wss://`. |
+| `403` | `connection must arrive over TLS` | The client connected with `ws://`, not `wss://`, or the proxy did not report the scheme. |
 | `403` | `origin not allowed` | The page's `Origin` is on the operator's deny list. |
 | `426` | an explanation from the WebSocket library | A plain HTTP request that is not a WebSocket upgrade. |
+| `400` | an explanation from the WebSocket library | A malformed upgrade request. |
+| `503` | an explanation from the WebSocket library | The relay is shutting down. |
 
 `GET /healthz` without an upgrade answers `200` with `{"ok": true}`. It is for
 the operator's monitoring and says nothing about whether the game is up.
@@ -96,7 +98,7 @@ client can rely on them, and can show the reason text to the player.
 | `1009` | the sizes involved, from the WebSocket library | A client message exceeded the size cap. |
 | `1011` | `game unreachable` | The relay could not connect to the game. The game is down or restarting. |
 | `1011` | `keepalive ping timeout` | The client stopped answering pings. |
-| `1011` | other | An internal error. |
+| `1011` | none | An internal error. |
 | `1013` | `relay is full` | The relay's total connection cap is reached. Try again later. |
 | `1013` | `too many connections from your address` | The per-address cap is reached. Close another connection first. |
 
@@ -190,5 +192,5 @@ with a zone (`fe80::1%eth0`), an IPv4 address with a leading zero
 The same examples, machine-readable, are in
 [handoff-vectors.json](handoff-vectors.json): `accepted` pairs a forwarded
 address with the exact line, and `refused` lists the inputs that never reach
-the game. The relay's own test suite reads that file, so it cannot drift from
-the code. Run your game's parser against every `line` in it.
+the game. The relay's own test suite reads that file, so the file cannot drift
+from the code. Run your game's parser against every `line` in it.
