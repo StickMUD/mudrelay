@@ -284,9 +284,14 @@ at least one known name or offer no list at all.
   are off), then drops the TCP connection without a close frame, which would
   only queue behind the unread output.
 - **Client leaves first.** Bytes the client sent before leaving are still
-  delivered: the game gets `RELAY_PING_TIMEOUT` to take all of them, then its
-  socket is closed. Whatever a game that is not reading has left untaken when
-  that time runs out is dropped.
+  delivered, even while the game is sending output: after the last byte the
+  relay sends end-of-file, stops copying game output, and reads and discards
+  it until the game closes its side. It does not close first, because closing
+  a socket with unread input sends a reset, and a reset makes the game's
+  kernel discard what the game has not read yet. The game gets
+  `RELAY_PING_TIMEOUT` for all of this, then its socket is closed. Whatever a
+  game that is not reading has left untaken when that time runs out is
+  dropped.
 - **Backpressure.** Each copy loop reads one chunk, then waits until it has
   been written before reading the next. A slow client blocks the send, so the
   relay stops reading the game and the kernel buffer pushes back on it. A slow

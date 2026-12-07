@@ -11,7 +11,14 @@ PREFIX = b"PROXY "
 class StubConn:
     """One accepted connection, as the game sees it."""
 
-    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter, read: bool):
+    def __init__(
+        self,
+        reader: asyncio.StreamReader,
+        writer: asyncio.StreamWriter,
+        read: bool,
+        close_on_eof: bool = True,
+    ):
+        self.close_on_eof = close_on_eof
         self.reader = reader
         self.writer = writer
         self.received = bytearray()
@@ -31,6 +38,8 @@ class StubConn:
                 await self._reading.wait()
                 data = await self.reader.read(CHUNK)
                 if not data:
+                    if self.close_on_eof:
+                        self.writer.close()  # as a game does when its player is gone
                     break
                 self._take(data)
                 self._changed.set()
@@ -104,6 +113,7 @@ class StubGame:
         self.connections: list[StubConn] = []
         self.read = True
         self.close_on_accept = False
+        self.close_on_eof = True
         self._server: asyncio.Server | None = None
         self._returned = 0
         self._arrived = asyncio.Event()
@@ -113,7 +123,7 @@ class StubGame:
         self.port = self._server.sockets[0].getsockname()[1]
 
     async def _accept(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
-        conn = StubConn(reader, writer, self.read)
+        conn = StubConn(reader, writer, self.read, self.close_on_eof)
         self.connections.append(conn)
         self._arrived.set()
         if self.close_on_accept:
