@@ -158,6 +158,19 @@ async def test_reason(name, game, make_relay, lines):
     assert name in reasons(lines), lines
 
 
+@pytest.mark.parametrize("name", ["shutdown", "message-too-big", "ping-timeout"])
+async def test_a_game_held_open_does_not_hide_why_the_connection_ended(
+    name, game, make_relay, lines
+):
+    game.close_on_eof = False
+
+    def short_grace(**env):
+        return make_relay(**{"RELAY_PING_TIMEOUT": "0.5", **env})
+
+    await run_scenario(name, game, short_grace, lines)
+    assert reasons(lines) == [name], lines
+
+
 @pytest.mark.parametrize("name", SCENARIOS)
 async def test_one_connect_and_one_disconnect_per_handshake(name, game, make_relay, lines):
     await run_scenario(name, game, make_relay, lines)

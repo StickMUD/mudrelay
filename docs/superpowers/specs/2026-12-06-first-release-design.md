@@ -291,7 +291,7 @@ at least one known name or offer no list at all.
   kernel discard what the game has not read yet. The game gets
   `RELAY_PING_TIMEOUT` for all of this, then its socket is closed. Whatever a
   game that is not reading has left untaken when that time runs out is
-  dropped, and the disconnect line says `game-held-open`.
+  dropped.
 - **Backpressure.** Each copy loop reads one chunk, then waits until it has
   been written before reading the next. A slow client blocks the send, so the
   relay stops reading the game and the kernel buffer pushes back on it. A slow
