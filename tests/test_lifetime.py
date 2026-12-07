@@ -261,6 +261,26 @@ async def test_client_close_into_a_busy_game_delivers_everything(game, make_rela
     assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
 
 
+async def test_game_that_stays_open_after_the_client_leaves_is_let_go(game, make_relay, lines):
+    # After the client's last byte the relay waits for the game to close, but
+    # only for RELAY_PING_TIMEOUT: a game that ignores end-of-file and keeps
+    # talking must not hold the connection open.
+    game.close_on_eof = False
+    relay = await make_relay(RELAY_PING_TIMEOUT="1")
+    async with client(relay) as ws:
+        conn = await game.next_conn()
+        chatter = asyncio.create_task(_chatter(conn))
+        await ws.send(b"quit\r\n")
+        await conn.wait_received(6)
+    try:
+        await asyncio.wait_for(conn.closed.wait(), 2)  # the game saw end-of-file
+        await eventually(lambda: relay.active == 0, timeout=3)
+    finally:
+        chatter.cancel()
+    assert conn.received == b"quit\r\n"
+    assert any("disconnect" in line and "reason=client-closed" in line for line in lines)
+
+
 async def test_close_sends_1001(game, make_relay):
     relay = await make_relay()
     first = await client(relay)
