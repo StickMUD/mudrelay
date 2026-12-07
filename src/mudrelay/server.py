@@ -5,8 +5,10 @@ from __future__ import annotations
 import asyncio
 import http
 import logging
+import os
 import signal
 import time
+import traceback
 from collections.abc import Callable, Sequence
 
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -33,6 +35,27 @@ KNOWN_SUBPROTOCOLS = ("telnet.mudstandards.org", "telnet", "binary")
 
 def _print(line: str) -> None:
     print(line, flush=True)
+
+
+class _LibraryErrors(logging.Handler):
+    """Reports the library's errors by their fixed message and exception class.
+
+    Never the formatted message or the exception's text: either can carry
+    request data. The frame where the exception was raised is a code location.
+    """
+
+    def __init__(self, log: Callable[[str], None]):
+        super().__init__(logging.ERROR)
+        self._log = log
+
+    def emit(self, record: logging.LogRecord) -> None:
+        detail = ""
+        exc = record.exc_info[1] if record.exc_info else None
+        if exc is not None:
+            where = traceback.extract_tb(exc.__traceback__)[-1:]
+            at = "".join(f" at {os.path.basename(f.filename)}:{f.lineno}" for f in where)
+            detail = f" ({type(exc).__name__}{at})"
+        self._log(f"[relay] library error: {record.msg}{detail}")
 
 
 def _quote(value: str) -> str:
@@ -67,6 +90,9 @@ class Relay:
 
     async def start(self) -> None:
         s = self.settings
+        # Not from getLogger: each relay needs its own handler writing to its own log.
+        library_log = logging.Logger("websockets.relay", logging.ERROR)  # noqa: LOG001
+        library_log.addHandler(_LibraryErrors(self.log))
         self._server = await serve(
             self._handler,
             s.bind_host,
@@ -80,6 +106,7 @@ class Relay:
             # unresponsive as one that misses a ping; the library default is 10 s.
             close_timeout=s.ping_timeout,
             max_size=s.max_message_bytes,
+            logger=library_log,
         )
         host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
         self.log(f"[relay] listening on {host}:{self.port}")
@@ -155,7 +182,6 @@ class Relay:
         return None
 
     async def _handler(self, ws: ServerConnection) -> None:
-        self._clients.add(ws)
         s = self.settings
         client = ws.client  # set by _process_request; read before contacting the game
         self._next_id += 1
@@ -172,6 +198,7 @@ class Relay:
         key = address.cap_key(client.address)
         holding = False
         reason = "error"
+        self._clients.add(ws)
         try:
             if self._slots >= s.max_connections:
                 reason = "cap-total"
@@ -293,10 +320,13 @@ class Relay:
         if game_first and not isinstance(results[0], ConnectionClosed):
             return "game-closed"  # EOF, or a reset from the game socket
         sent = ws.protocol.close_sent
-        if sent is not None and sent.code == 1009:
-            return "message-too-big"
-        if sent is not None and sent.code == 1011 and sent.reason == "keepalive ping timeout":
-            return "ping-timeout"
+        if sent is not None and not ws.protocol.close_rcvd_then_sent:  # the relay's side closed
+            if sent.code == 1009:
+                return "message-too-big"
+            if sent.code == 1011 and sent.reason == "keepalive ping timeout":
+                return "ping-timeout"
+            if sent.code not in (1000, 1001):
+                return f"error (close {sent.code})"
         return "client-closed"
 
 

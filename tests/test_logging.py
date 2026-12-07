@@ -7,7 +7,7 @@ from contextlib import suppress
 import pytest
 from websockets.exceptions import ConnectionClosed, InvalidStatus
 
-from conftest import PROXY_HEADERS, client, eventually, http_get, raw_ws, unused_port
+from conftest import PROXY_HEADERS, client, close_code, eventually, http_get, raw_ws, unused_port
 
 MARK = "s3cr3t-marker-9f2c"
 FAST_PINGS = {"RELAY_PING_INTERVAL": "0.2", "RELAY_PING_TIMEOUT": "0.2"}
@@ -212,3 +212,83 @@ async def test_library_logging_stays_off(game, make_relay, capfd):
     captured = capfd.readouterr()
     assert MARK not in captured.out + captured.err
     assert "websockets" not in captured.out + captured.err
+
+
+async def test_library_errors_are_reported_without_detail(game, make_relay, lines, monkeypatch):
+    from mudrelay import address
+
+    def broken(*args, **kwargs):
+        raise RuntimeError(MARK)
+
+    monkeypatch.setattr(address, "resolve", broken)
+    relay = await make_relay()
+    with pytest.raises(InvalidStatus):
+        async with client(relay, path=f"/{MARK}"):
+            pass
+    [line] = [x for x in lines if x.startswith("[relay] library error:")]
+    assert re.match(
+        r"^\[relay\] library error: process_request failed \(RuntimeError at \S+:\d+\)$", line
+    ), line
+    assert MARK not in "\n".join(lines)
+
+
+async def test_relay_initiated_protocol_close_is_an_error(game, make_relay, lines):
+    relay = await make_relay()
+    reader, writer = await raw_ws(relay)
+    await game.next_conn()
+    # A client frame without a mask breaks the protocol: the library closes with 1002.
+    writer.write(b"\x82\x01x")
+    await writer.drain()
+    assert close_code(await reader.read(64)) == 1002
+    writer.close()
+    await eventually(lambda: reasons(lines))
+    assert reasons(lines) == ["error (close 1002)"]
+
+
+@pytest.mark.parametrize("code,why", [(1009, "x"), (1011, "keepalive ping timeout")])
+async def test_client_close_code_is_not_the_relays_reason(game, make_relay, lines, code, why):
+    relay = await make_relay()
+    async with client(relay) as ws:
+        await game.next_conn()
+        await ws.close(code, why)
+    await eventually(lambda: reasons(lines))
+    assert reasons(lines) == ["client-closed"]
+
+
+async def test_error_releases_the_slot_and_is_logged(game, make_relay, lines, monkeypatch):
+    from mudrelay import handoff
+
+    def broken(*args):
+        raise RuntimeError
+
+    monkeypatch.setattr(handoff, "proxy_v1", broken)
+    relay = await make_relay(RELAY_MAX_CONNECTIONS="1")
+    async with client(relay) as ws:
+        await game.next_conn()
+        await until_closed(ws)
+    await eventually(lambda: reasons(lines))
+    assert reasons(lines) == ["error (RuntimeError)"]
+    monkeypatch.undo()
+    async with client(relay) as ws:
+        conn = await game.next_conn()
+        await ws.send(b"hello")
+        assert await conn.wait_received(5) == b"hello"
+
+
+async def test_a_failing_log_does_not_leave_the_connection_counted(game):
+    from mudrelay import config, server
+
+    def log(line: str) -> None:
+        if line.startswith("[relay] connect"):
+            raise BrokenPipeError
+
+    relay = server.Relay(
+        config.load({"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"}), log=log
+    )
+    await relay.start()
+    try:
+        async with client(relay) as ws:
+            await until_closed(ws)
+        await eventually(lambda: relay.active == 0)
+    finally:
+        await relay.close()
