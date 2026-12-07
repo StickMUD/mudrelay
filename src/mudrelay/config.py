@@ -20,6 +20,11 @@ KEYS: tuple[str, ...] = (
     "RELAY_ALLOW_INSECURE",
     "RELAY_PING_INTERVAL",
     "RELAY_PING_TIMEOUT",
+    "RELAY_MAX_MESSAGE_BYTES",
+    "RELAY_MAX_CONNECTIONS",
+    "RELAY_MAX_CONNECTIONS_PER_ADDRESS",
+    "RELAY_DENY_ORIGINS",
+    "RELAY_COMPRESSION",
 )
 
 HANDOFF_MODES = ("proxy-v1", "off")
@@ -39,6 +44,12 @@ class Settings:
     allow_insecure: bool = False
     ping_interval: float | None = 30.0
     ping_timeout: float = 20.0
+    max_message_bytes: int = 65536
+    max_connections: int = 500
+    max_connections_per_address: int = 8
+    deny_origins: frozenset[str] = frozenset()  # lowercased
+    compression: bool = False
+    unknown_keys: tuple[str, ...] = ()  # RELAY_* names that are not settings
 
 
 def is_loopback(host: str) -> bool:
@@ -75,6 +86,19 @@ def _seconds(env: Mapping[str, str], name: str, default: str, *, zero_ok: bool) 
     if not math.isfinite(value) or value < 0 or (value == 0 and not zero_ok):
         least = "0 or more" if zero_ok else "more than 0"
         raise ValueError(f"{name} must be {least} seconds, not {raw!r}")
+    return value
+
+
+def _count(env: Mapping[str, str], name: str, default: int) -> int:
+    raw = _value(env, name)
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a whole number, not {raw!r}") from None
+    if value < 1:
+        raise ValueError(f"{name} must be 1 or more, not {value}")
     return value
 
 
@@ -149,6 +173,14 @@ def load(env: Mapping[str, str]) -> Settings:
         allow_insecure=allow_insecure,
         ping_interval=_seconds(env, "RELAY_PING_INTERVAL", "30", zero_ok=True) or None,
         ping_timeout=_seconds(env, "RELAY_PING_TIMEOUT", "20", zero_ok=False),
+        max_message_bytes=_count(env, "RELAY_MAX_MESSAGE_BYTES", 65536),
+        max_connections=_count(env, "RELAY_MAX_CONNECTIONS", 500),
+        max_connections_per_address=_count(env, "RELAY_MAX_CONNECTIONS_PER_ADDRESS", 8),
+        deny_origins=frozenset(
+            o.strip().lower() for o in _value(env, "RELAY_DENY_ORIGINS").split(",") if o.strip()
+        ),
+        compression=_flag(env, "RELAY_COMPRESSION"),
+        unknown_keys=tuple(sorted(k for k in env if k.startswith("RELAY_") and k not in KEYS)),
     )
 
 
@@ -175,4 +207,6 @@ def warnings(settings: Settings) -> list[str]:
             "RELAY_HANDOFF=off: the game is not told the client's address, and the game "
             "must not expect a PROXY line"
         )
+    for key in settings.unknown_keys:
+        out.append(f"{key} is not a mudrelay setting and is ignored; check the spelling")
     return out

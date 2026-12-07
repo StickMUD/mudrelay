@@ -65,6 +65,11 @@ async def test_check_ok(tmp_path, capsys, game, clean_env):
     assert "RELAY_ALLOW_INSECURE: 0" in out
     assert "RELAY_PING_INTERVAL: 30" in out
     assert "RELAY_PING_TIMEOUT: 20" in out
+    assert "RELAY_MAX_MESSAGE_BYTES: 65536" in out
+    assert "RELAY_MAX_CONNECTIONS: 500" in out
+    assert "RELAY_MAX_CONNECTIONS_PER_ADDRESS: 8" in out
+    assert "RELAY_DENY_ORIGINS: -" in out
+    assert "RELAY_COMPRESSION: 0" in out
     conn = await game.next_conn()
     await asyncio.wait_for(conn.closed.wait(), 2)
     assert conn.received == b""
