@@ -32,8 +32,9 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
    start on connect as usual.** The relay connects only when a client is
    already there, and passes the game's bytes straight through.
 6. **A relayed connection that closes without sending anything is
-   `mudrelay check` or a client that left at once. It is not an error.**
-   Logging these as attacks would bury the ones that are.
+   `mudrelay check`, and one that closes right after the line is a client
+   that left at once. Neither is an error.** Logging these as attacks would
+   bury the ones that are.
 7. **The same bytes on any public port are ordinary player input.** On a
    public port, a player who types `PROXY TCP4 ...` is just typing.
 8. **With `RELAY_ALLOW_INSECURE` off (the default), every relayed connection
@@ -69,6 +70,8 @@ on bytes(conn, data):
         if length(conn.buffer) >= 107:
             close(conn); log("no PROXY line within 107 bytes")
         return                          # wait for more
+    if end > 105:                       # the CR LF must end within 107 bytes
+        close(conn); log("no PROXY line within 107 bytes"); return
     line = conn.buffer[0 : end]
     rest = conn.buffer[end + 2 :]
     fields = split(line, " ")           # single spaces; no trimming
@@ -83,7 +86,7 @@ on bytes(conn, data):
 
 on close(conn):
     if conn.awaiting_handoff and conn.buffer == "":
-        return                          # a probe, or a client that left at once
+        return                          # mudrelay check; not an error
 ```
 
 Run your parser against every `line` in

@@ -37,4 +37,6 @@ library's logger so that no setting can turn frame logging on. Values taken
 from a request, such as `Origin`, are logged through `repr` and truncated, so a
 header cannot forge a log line. The shipped proxy configs turn off access
 logging for the relay's path, because the proxy would otherwise record the
-query string.
+query string. nginx's error log still quotes the request line of a request it
+rejects or cannot forward; the nginx snippet shows how to drop those lines.
+Web clients should keep secrets out of the URL in any case.

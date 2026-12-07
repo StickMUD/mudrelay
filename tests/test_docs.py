@@ -1,6 +1,7 @@
 """The shipped documents stay in step with the code."""
 
 import json
+import re
 from pathlib import Path
 
 import pytest
@@ -14,14 +15,20 @@ def _text(name: str) -> str:
     return (ROOT / name).read_text(encoding="utf-8")
 
 
+def _names(key: str, text: str) -> bool:
+    # A whole name: RELAY_MAX_CONNECTIONS must not be found inside
+    # RELAY_MAX_CONNECTIONS_PER_ADDRESS.
+    return re.search(rf"\b{key}\b", text) is not None
+
+
 @pytest.mark.parametrize("key", config.KEYS)
 def test_env_example_names_every_setting(key):
-    assert key in _text(".env.example")
+    assert _names(key, _text(".env.example"))
 
 
 @pytest.mark.parametrize("key", config.KEYS)
 def test_readme_names_every_setting(key):
-    assert key in _text("README.md")
+    assert _names(key, _text("README.md"))
 
 
 def test_env_example_loads():

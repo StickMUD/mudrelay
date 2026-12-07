@@ -15,13 +15,13 @@ Create an unprivileged user for the relay and install the package as that user:
 
 ```bash
 sudo adduser --system --group --home /home/mudrelay mudrelay
-sudo -u mudrelay -H pipx install mudrelay     # or: pip install --user mudrelay
+sudo -u mudrelay -H pipx install mudrelay
 ```
 
 Requirements: Python 3.11+ and the `websockets` package, which `pipx` installs
 with it. `pipx` itself must be installed system-wide (`sudo apt install pipx`)
-for the `sudo -u` invocation to find it; the `pip install --user` alternative
-has the same effect.
+for the `sudo -u` invocation to find it. (`pip install --user` is refused on
+Debian 12+ and Ubuntu 23.04+, whose system Python is externally managed.)
 
 That install puts the entry point at `/home/mudrelay/.local/bin/mudrelay`, which
 is where the shipped systemd unit expects it. It is on the `mudrelay` user's
@@ -144,7 +144,7 @@ defaults. If you raise `RELAY_PING_TIMEOUT`, raise `TimeoutStopSec` to match, or
 systemd kills the relay before the game has taken what clients sent last.
 
 > The shipped unit runs `ExecStart=/home/mudrelay/.local/bin/mudrelay serve`,
-> which is where `pipx` and `pip --user` put the entry point for a home under
+> which is where `pipx` puts the entry point for a home under
 > `/home`. It sets `ProtectHome=read-only` so systemd can still execute it; if
 > you installed somewhere outside `/home`, point `ExecStart` there and tighten
 > to `ProtectHome=yes`.

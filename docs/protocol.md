@@ -26,6 +26,9 @@ The path and the query string choose nothing: every path the proxy forwards
 reaches the same game. Nothing in the request can change where the relay
 connects.
 
+Keep secrets out of the URL. The relay never logs it, but the proxy in front
+of it may: send sign-in tokens over the stream, as the game expects them.
+
 ### Subprotocols
 
 The relay knows three names. In its order of preference:
@@ -90,7 +93,7 @@ client can rely on them, and can show the reason text to the player.
 |---|---|---|
 | `1000` | | The game closed the connection. Usually the player quit or was disconnected by the game. |
 | `1001` | | The relay is shutting down, normally for a restart. Reconnecting after a few seconds is reasonable. |
-| `1009` | | A client message exceeded the size cap. |
+| `1009` | the sizes involved, from the WebSocket library | A client message exceeded the size cap. |
 | `1011` | `game unreachable` | The relay could not connect to the game. The game is down or restarting. |
 | `1011` | `keepalive ping timeout` | The client stopped answering pings. |
 | `1011` | other | An internal error. |
