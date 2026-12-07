@@ -338,7 +338,10 @@ Plain lines on stdout, flushed, prefixed `[relay]`, in `key=value` form.
   line is not counted.
 - `reason` is one of `client-closed`, `game-closed`, `game-unreachable`,
   `ping-timeout`, `message-too-big`, `cap-total`, `cap-address`, `shutdown`,
-  `error`.
+  `error`. A reset from the game socket counts as `game-closed`. A client
+  dropped because it stopped reading counts as `ping-timeout`, since it stayed
+  silent for as long as keepalive allows. `error` is followed by the exception
+  class in parentheses.
 - `Origin` and anything else taken from the request is logged through `repr`
   and truncated, so a header cannot forge a log line.
 - The `websockets` library logs through the standard `logging` module, and at

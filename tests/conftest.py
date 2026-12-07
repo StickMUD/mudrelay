@@ -26,12 +26,8 @@ def client(relay, path: str = "/", headers=None, **kw):
     """
     if headers is None:
         headers = PROXY_HEADERS
-    return connect(
-        f"ws://127.0.0.1:{relay.port}{path}",
-        additional_headers=headers,
-        compression=None,
-        **kw,
-    )
+    kw.setdefault("compression", None)
+    return connect(f"ws://127.0.0.1:{relay.port}{path}", additional_headers=headers, **kw)
 
 
 async def raw_ws(relay, headers=None):
