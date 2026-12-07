@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import os
 import signal
+import time
 from types import SimpleNamespace
 
 import pytest
@@ -279,6 +280,26 @@ async def test_game_that_stays_open_after_the_client_leaves_is_let_go(game, make
         chatter.cancel()
     assert conn.received == b"quit\r\n"
     assert any("disconnect" in line and "reason=client-closed" in line for line in lines)
+
+
+async def test_shutdown_with_a_stopped_client_and_a_game_that_ignores_eof(game, make_relay):
+    # The stop bound the deploy docs promise (2 x RELAY_PING_TIMEOUT + 5 s)
+    # must hold when the client is not reading and the game never hangs up.
+    game.close_on_eof = False
+    relay = await make_relay(RELAY_PING_TIMEOUT="0.5")
+    _, writer = await raw_ws(relay)
+    conn = await game.next_conn()
+    chatter = asyncio.create_task(_chatter(conn))
+    await asyncio.sleep(0.5)
+    started = time.monotonic()
+    try:
+        await asyncio.wait_for(relay.close(), 3)
+        assert time.monotonic() - started < 2 * 0.5 + 0.5
+        assert relay.active == 0
+    finally:
+        chatter.cancel()
+        await asyncio.gather(chatter, return_exceptions=True)
+        writer.transport.abort()
 
 
 async def test_close_sends_1001(game, make_relay):
