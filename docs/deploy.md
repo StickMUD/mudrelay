@@ -216,10 +216,10 @@ typically `/etc/apache2/sites-available/mud.example-le-ssl.conf`. Find it with
 
 ```apache
 ProxyAddHeaders On
-<Location "/ws">
+<LocationMatch "^/ws">
     RequestHeader unset X-Forwarded-For
     RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"
-</Location>
+</LocationMatch>
 ProxyPass /ws http://127.0.0.1:7710/ws upgrade=websocket timeout=3600
 SetEnvIf Request_URI "^/ws" relay_nolog
 ```
@@ -232,7 +232,8 @@ sees. The `RequestHeader unset` line drops the client's header first, so the onl
 address is the one Apache appends, and with `Off` the relay finds none and
 refuses every client instead. The `X-Forwarded-Proto` line reports the scheme
 the client actually used and replaces any value the client sent. Both sit in a
-`<Location "/ws">` block, so other applications on the vhost are unaffected.
+`<LocationMatch "^/ws">` block, which also covers a second instance at
+`/ws-test`, so other applications on the vhost are unaffected.
 
 Also keep these requests out of the access log. Web clients may carry a sign-in
 token in the query string, and the vhost's `CustomLog` records the request line
