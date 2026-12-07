@@ -110,3 +110,13 @@ def test_direct_mode_converts_a_mapped_peer():
 def test_direct_mode_drops_the_zone_of_a_link_local_peer():
     c = address.resolve("fe80::1%en0", [], [], hops=0, allow_insecure=True)
     assert c.address == ip("fe80::1")
+
+
+def test_cap_key_is_the_ipv4_address():
+    assert address.cap_key(ip("203.0.113.7")) == "203.0.113.7"
+
+
+def test_cap_key_groups_ipv6_by_64():
+    same = address.cap_key(ip("2001:db8:1:2::1"))
+    assert address.cap_key(ip("2001:db8:1:2:ffff::9")) == same
+    assert address.cap_key(ip("2001:db8:1:3::1")) != same

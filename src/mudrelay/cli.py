@@ -82,6 +82,11 @@ def check(args: argparse.Namespace) -> int:
     print(f"RELAY_ALLOW_INSECURE: {int(settings.allow_insecure)}")
     print(f"RELAY_PING_INTERVAL: {settings.ping_interval or 0:g}")
     print(f"RELAY_PING_TIMEOUT: {settings.ping_timeout:g}")
+    print(f"RELAY_MAX_MESSAGE_BYTES: {settings.max_message_bytes}")
+    print(f"RELAY_MAX_CONNECTIONS: {settings.max_connections}")
+    print(f"RELAY_MAX_CONNECTIONS_PER_ADDRESS: {settings.max_connections_per_address}")
+    print(f"RELAY_DENY_ORIGINS: {','.join(sorted(settings.deny_origins)) or '-'}")
+    print(f"RELAY_COMPRESSION: {int(settings.compression)}")
     warnings = config.warnings(settings)
     for warning in warnings:
         print(f"  WARNING: {warning}")

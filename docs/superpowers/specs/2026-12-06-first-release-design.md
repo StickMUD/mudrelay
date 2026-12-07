@@ -338,13 +338,21 @@ Plain lines on stdout, flushed, prefixed `[relay]`, in `key=value` form.
   line is not counted.
 - `reason` is one of `client-closed`, `game-closed`, `game-unreachable`,
   `ping-timeout`, `message-too-big`, `cap-total`, `cap-address`, `shutdown`,
-  `error`.
+  `error`. A reset from the game socket counts as `game-closed`. A client
+  dropped because it stopped reading counts as `ping-timeout`: one send to it
+  waited as long as keepalive lets a silent client live (ping interval plus
+  ping timeout). `error` is followed by the exception
+  class in parentheses, or by `close N` when the library closed the
+  connection with code N for a protocol fault. A client's own close code is
+  never taken as the reason: whatever code it sends, it is `client-closed`.
 - `Origin` and anything else taken from the request is logged through `repr`
   and truncated, so a header cannot forge a log line.
 - The `websockets` library logs through the standard `logging` module, and at
   debug level it prints frames. The relay detaches that logger completely and
   writes its own lines, so no setting can turn payload logging on. An
-  unexpected exception in a handler is logged by class name only.
+  unexpected exception in a handler is logged by class name only. The
+  library's own errors are reported as `[relay] library error: <fixed
+  message> (<class> at <file>:<line>)`, without the exception's text.
 
 ### Configuration (R24, R27)
 

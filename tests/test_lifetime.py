@@ -203,7 +203,7 @@ async def test_client_that_stops_reading_is_dropped(game, make_relay, env):
 
 
 async def test_client_close_delivers_everything(game, make_relay):
-    relay = await make_relay()
+    relay = await make_relay(RELAY_MAX_MESSAGE_BYTES=str(8 * MIB))
     payload = os.urandom(8 * MIB)
     async with client(relay) as ws:
         conn = await game.next_conn()
@@ -225,7 +225,7 @@ async def test_client_close_into_a_slow_game_delivers_everything(game, make_rela
 
     monkeypatch.setattr(asyncio, "open_connection", roomy)
     game.read = False
-    relay = await make_relay()
+    relay = await make_relay(RELAY_MAX_MESSAGE_BYTES=str(16 * MIB))
     payload = os.urandom(16 * MIB)
     async with client(relay) as ws:
         conn = await game.next_conn()

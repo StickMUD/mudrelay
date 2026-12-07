@@ -65,6 +65,17 @@ def _parse(value: str) -> Address | None:
     return mapped or addr
 
 
+def cap_key(address: Address) -> str:
+    """What the per-address cap counts: the address for IPv4, its /64 for IPv6.
+
+    One IPv6 subscriber usually holds a whole /64, so counting single addresses
+    would not cap anyone.
+    """
+    if address.version == 4:
+        return str(address)
+    return str(ipaddress.IPv6Network((address, 64), strict=False))
+
+
 def resolve(
     peer: str,
     forwarded_for: Sequence[str],

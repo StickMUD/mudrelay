@@ -132,3 +132,42 @@ def test_fractional_ping_settings():
 def test_bad_ping_settings(name, value):
     with pytest.raises(ValueError, match=name):
         config.load({"RELAY_GAME": "g:1", name: value})
+
+
+def test_limit_defaults():
+    s = config.load({"RELAY_GAME": "g:1"})
+    assert (
+        s.max_message_bytes,
+        s.max_connections,
+        s.max_connections_per_address,
+        s.deny_origins,
+        s.compression,
+    ) == (65536, 500, 8, frozenset(), False)
+
+
+@pytest.mark.parametrize(
+    "name", ["RELAY_MAX_MESSAGE_BYTES", "RELAY_MAX_CONNECTIONS", "RELAY_MAX_CONNECTIONS_PER_ADDRESS"]
+)
+@pytest.mark.parametrize("value", ["0", "-1", "x"])
+def test_bad_caps(name, value):
+    with pytest.raises(ValueError, match=name):
+        config.load({"RELAY_GAME": "g:1", name: value})
+
+
+def test_deny_origins_are_trimmed_and_lowercased():
+    s = config.load(
+        {"RELAY_GAME": "g:1", "RELAY_DENY_ORIGINS": " https://Evil.example , https://bad.example "}
+    )
+    assert s.deny_origins == frozenset({"https://evil.example", "https://bad.example"})
+
+
+def test_compression_is_a_flag():
+    assert config.load({"RELAY_GAME": "g:1", "RELAY_COMPRESSION": "1"}).compression is True
+    with pytest.raises(ValueError, match="RELAY_COMPRESSION"):
+        config.load({"RELAY_GAME": "g:1", "RELAY_COMPRESSION": "on"})
+
+
+def test_unknown_relay_key_is_a_warning():
+    s = config.load({"RELAY_GAME": "g:1", "RELAY_MAX_CONECTIONS": "5", "HOME": "/root"})
+    assert s.unknown_keys == ("RELAY_MAX_CONECTIONS",)
+    assert sum("RELAY_MAX_CONECTIONS" in w for w in config.warnings(s)) == 1
