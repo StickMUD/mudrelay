@@ -15,6 +15,8 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
    relayed only if it arrived on that port and its peer is loopback: both, not
    either.** The line is a claim anyone can type; only the port and the
    loopback peer together show that the relay, and not a player, wrote it.
+   Any process on the game's host can also reach a loopback port, so this
+   holds only as far as you trust the host's other users and services.
 2. **On a relayed connection, read up to the first CR LF. If there is none
    within 107 bytes, or the line does not parse, close and log. Never continue
    as a loopback player.** A connection that falls back to the peer address
@@ -50,7 +52,8 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
 
 ## Parsing the line
 
-In driver-neutral pseudocode, for a connection that has just arrived:
+In driver-neutral pseudocode, for a connection that has just arrived.
+`HANDOFF` is false only when the relay runs with `RELAY_HANDOFF=off` (point 9):
 
 ```text
 on connect(conn):
@@ -59,7 +62,7 @@ on connect(conn):
     if not is_loopback(conn.peer_address):
         close(conn); log("relay port reached from", conn.peer_address)
         return
-    conn.awaiting_handoff = true        # start telnet negotiation as usual
+    conn.awaiting_handoff = HANDOFF     # start telnet negotiation as usual
 
 on bytes(conn, data):
     if not conn.awaiting_handoff:
@@ -85,19 +88,22 @@ on bytes(conn, data):
         feed_telnet(conn, rest)
 
 on close(conn):
-    if conn.awaiting_handoff and conn.buffer == "":
-        return                          # mudrelay check; not an error
+    if conn.awaiting_handoff:
+        if conn.buffer == "":
+            return                      # mudrelay check; not an error
+        log("closed during the PROXY line")
 ```
 
 Run your parser against every `line` in
 [handoff-vectors.json](handoff-vectors.json). Each one must parse, and must
 yield exactly its third field as the client's address.
 
-A strict IPv4 check (four decimal parts, 0 to 255, no leading zeros) is enough
-for field 3 of a `TCP4` line, because the relay writes only canonical forms. An
-IPv6 check can be as simple as "only hex digits and colons, at least two
-colons", since the relay has already validated the address. What matters is
-that a malformed line is refused, not that every edge case is caught twice.
+Use a real address parser for field 3 where your language or driver has one.
+Without one, a strict IPv4 check (four decimal parts, 0 to 255, no leading
+zeros) is enough for a `TCP4` line, because the relay writes only canonical
+forms. For a `TCP6` line, check the RFC 5952 shape: at most eight groups of one
+to four lowercase hex digits separated by single colons, with at most one
+`::` standing for the omitted zero groups.
 
 ## LPC drivers
 

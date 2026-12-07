@@ -58,9 +58,10 @@ ws.binaryType = "arraybuffer";
   read from the game in one read, up to 64 KiB. Frame boundaries mean nothing:
   a telnet command or a line of text can be split across two frames, and one
   frame can hold several lines.
-- **Client to game:** binary or text frames. The relay writes the frame's
-  bytes to the game unchanged. A text frame is therefore its UTF-8 bytes.
-  Binary frames are the safe choice: telnet commands (`IAC`, byte 255) are
+- **Client to game:** binary or text messages. The relay writes each
+  message's bytes to the game unchanged once the whole message has arrived, so
+  a fragmented message reaches the game after its last fragment. A text
+  message is therefore its UTF-8 bytes. Binary messages are the safe choice: telnet commands (`IAC`, byte 255) are
   not valid UTF-8 on their own.
 - **The stream is raw telnet.** The relay does not parse it, answer
   negotiation, or add anything to it. The client negotiates with the game
@@ -89,7 +90,9 @@ the operator's monitoring and says nothing about whether the game is up.
 ### Close codes
 
 After the handshake, the relay ends a connection with one of these codes. A
-client can rely on them, and can show the reason text to the player.
+client can rely on them, and can show the reason text to the player. A client
+that breaks the WebSocket protocol itself (an unmasked frame, say) is closed
+by the library with the standard code for that fault, such as `1002`.
 
 | Code | Reason text | Meaning |
 |---|---|---|

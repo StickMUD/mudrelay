@@ -44,6 +44,10 @@ cd ~/mudrelay-src
 git checkout "v$(sudo -u mudrelay /home/mudrelay/.local/bin/mudrelay --version | cut -d' ' -f2)"
 ```
 
+If you installed from the repository rather than a release (the version ends
+in `.dev0`), there is no tag to check out: check out the commit you installed
+instead, which is `main` if you installed it just now.
+
 No git? Download and unpack the tarball instead:
 
 ```bash
@@ -76,7 +80,9 @@ sudo nft insert rule inet filter input iifname != "lo" tcp dport 4000 drop
 this way lasts until the next reboot; add the same rule to your saved ruleset
 (`/etc/nftables.conf` on Debian) to keep it.
 
-or with `ufw`, which already allows loopback traffic:
+or with `ufw`, which already allows loopback traffic. `ufw` applies the first
+rule that matches, so delete any existing `allow` rule for the port first
+(`sudo ufw status numbered` lists them):
 
 ```bash
 sudo ufw deny 4000/tcp
@@ -156,7 +162,9 @@ systemd kills the relay before the game has taken what clients sent last.
 ## 5. Add the reverse proxy and TLS
 
 Use whichever of the two sections below matches your web server. Skip the other
-one.
+one. Both assume mud.example already serves HTTPS. If it does not, run the
+section's `certbot` command first, so that certbot creates the HTTPS server
+block or vhost the snippet goes into.
 
 Both send the relay two headers it relies on. `X-Forwarded-For` has the
 client's address appended by the proxy; the relay reads the element
@@ -207,9 +215,11 @@ typically `/etc/apache2/sites-available/mud.example-le-ssl.conf`. Find it with
 `sudo apache2ctl -S`:
 
 ```apache
-RequestHeader unset X-Forwarded-For
 ProxyAddHeaders On
-RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"
+<Location "/ws">
+    RequestHeader unset X-Forwarded-For
+    RequestHeader set X-Forwarded-Proto "expr=%{REQUEST_SCHEME}"
+</Location>
 ProxyPass /ws http://127.0.0.1:7710/ws upgrade=websocket timeout=3600
 SetEnvIf Request_URI "^/ws" relay_nolog
 ```
@@ -218,10 +228,11 @@ SetEnvIf Request_URI "^/ws" relay_nolog
 client's real address to `X-Forwarded-For`. Turning it `Off`, a common privacy
 hardening, stops Apache adding it, and Apache then passes on whatever
 `X-Forwarded-For` the client sent: the client would choose the address the game
-sees. The `RequestHeader unset` line above it drops the client's header first,
-so the only address is the one Apache appends, and with `Off` the relay finds
-none and refuses every client instead. The `X-Forwarded-Proto` line reports the
-scheme the client actually used and replaces any value the client sent.
+sees. The `RequestHeader unset` line drops the client's header first, so the only
+address is the one Apache appends, and with `Off` the relay finds none and
+refuses every client instead. The `X-Forwarded-Proto` line reports the scheme
+the client actually used and replaces any value the client sent. Both sit in a
+`<Location "/ws">` block, so other applications on the vhost are unaffected.
 
 Also keep these requests out of the access log. Web clients may carry a sign-in
 token in the query string, and the vhost's `CustomLog` records the request line
