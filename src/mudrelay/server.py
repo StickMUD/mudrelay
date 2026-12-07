@@ -186,15 +186,24 @@ class Relay:
         # The third waiter matters: when the game has stopped reading and sends
         # nothing, one copy loop is blocked in drain() and the other in read(),
         # and neither would notice the client leaving.
+        from_game = asyncio.create_task(game_to_client())
         to_game = asyncio.create_task(client_to_game())
         client_gone = asyncio.create_task(ws.wait_closed())
-        tasks = [asyncio.create_task(game_to_client()), to_game, client_gone]
+        tasks = [from_game, to_game, client_gone]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            if client_gone.done() and not to_game.done():
-                # Frames the client sent before it left are still queued; give
-                # the game the ping timeout to take them.
-                await asyncio.wait([to_game], timeout=s.ping_timeout)
+            if not from_game.done():
+                # The client side ended first. What it sent before leaving is
+                # still on its way: frames the library has queued, then the
+                # write buffer, which drain() does not empty. The game gets the
+                # ping timeout to take all of it; the caller aborts the rest.
+                try:
+                    async with asyncio.timeout(s.ping_timeout):
+                        await asyncio.wait([to_game])
+                        writer.close()
+                        await writer.wait_closed()
+                except OSError:  # TimeoutError included
+                    pass
         finally:
             for task in tasks:
                 task.cancel()

@@ -212,6 +212,30 @@ async def test_client_close_delivers_everything(game, make_relay):
     assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
 
 
+async def test_client_close_into_a_slow_game_delivers_everything(game, make_relay, monkeypatch):
+    # drain() returns once the buffer is below its high-water mark, not empty:
+    # with a high mark, what the client sent before leaving is still queued in
+    # the relay when the client is gone.
+    open_connection = asyncio.open_connection
+
+    async def roomy(*args, **kwargs):
+        reader, writer = await open_connection(*args, **kwargs)
+        writer.transport.set_write_buffer_limits(high=32 * MIB)
+        return reader, writer
+
+    monkeypatch.setattr(asyncio, "open_connection", roomy)
+    game.read = False
+    relay = await make_relay()
+    payload = os.urandom(16 * MIB)
+    async with client(relay) as ws:
+        conn = await game.next_conn()
+        await ws.send(payload)
+    await asyncio.sleep(0.3)
+    conn.resume()
+    await asyncio.wait_for(conn.closed.wait(), 5)
+    assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
+
+
 async def test_close_sends_1001(game, make_relay):
     relay = await make_relay()
     first = await client(relay)
