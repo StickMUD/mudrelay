@@ -133,3 +133,23 @@ async def test_compression_on(game, make_relay):
         while len(got) < len(ALL):
             got += await ws.recv()
         assert got == ALL
+
+
+async def test_message_cap_counts_decompressed_bytes(game, make_relay):
+    relay = await make_relay(RELAY_MAX_MESSAGE_BYTES="1024", RELAY_COMPRESSION="1")
+    async with client(relay, compression="deflate") as ws:
+        conn = await game.next_conn()
+        await ws.send(b"x" * 1024)
+        assert await conn.wait_received(1024) == b"x" * 1024
+        await ws.send(b"x" * 1025)  # a few bytes on the wire
+        assert (await closed_with(ws))[0] == 1009
+
+
+async def test_message_cap_counts_the_whole_fragmented_message(game, make_relay):
+    relay = await make_relay(RELAY_MAX_MESSAGE_BYTES="1024")
+    async with client(relay) as ws:
+        conn = await game.next_conn()
+        await ws.send([b"x" * 512, b"x" * 512])
+        assert await conn.wait_received(1024) == b"x" * 1024
+        await ws.send([b"x" * 600, b"x" * 600])
+        assert (await closed_with(ws))[0] == 1009
