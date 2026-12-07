@@ -1,6 +1,8 @@
 import asyncio
 import logging
 import re
+import socket
+import struct
 import sys
 from contextlib import suppress
 
@@ -109,6 +111,21 @@ async def _game_held_open(game, make_relay):
     async with client(relay):
         await game.next_conn()
     await eventually(lambda: relay.active == 0, timeout=3)
+
+
+async def test_game_reset_after_the_client_leaves_is_game_closed(game, make_relay, lines):
+    # Not game-held-open: the game ended the connection itself, well within
+    # RELAY_PING_TIMEOUT. A reset from the game counts as game-closed.
+    game.close_on_eof = False
+    relay = await make_relay()
+    async with client(relay):
+        conn = await game.next_conn()
+    await asyncio.wait_for(conn.closed.wait(), 2)  # the game saw end-of-file
+    sock = conn.writer.get_extra_info("socket")
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    conn.writer.close()  # with linger 0, a reset
+    await eventually(lambda: reasons(lines), timeout=3)
+    assert reasons(lines) == ["game-closed"], lines
 
 
 async def _cap_total(game, make_relay):
