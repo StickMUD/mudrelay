@@ -242,7 +242,8 @@ their own parser against the same file.
 5. The game may send without waiting for the line. Telnet negotiation should
    start on connect as usual.
 6. A relayed connection that closes without sending anything is
-   `mudrelay check` or a client that left at once. It is not an error.
+   `mudrelay check`, and one that closes right after the line is a client
+   that left at once. Neither is an error.
 7. The same bytes on any public port are ordinary player input.
 8. With `RELAY_ALLOW_INSECURE` off (the default), every relayed connection
    arrived encrypted. A game that relies on this must never run its relay

@@ -1,0 +1,42 @@
+[Unit]
+Description=mudrelay WebSocket relay for a telnet MUD
+Documentation=https://github.com/StickMUD/mudrelay
+After=network.target
+StartLimitIntervalSec=60s
+StartLimitBurst=5
+
+[Service]
+Type=simple
+User=mudrelay
+Group=mudrelay
+# PYTHONUNBUFFERED: stdout is block-buffered when not a TTY (always true
+# here). The relay flushes every log line itself; this is belt and braces for
+# anyone launching it a different way.
+Environment=PYTHONUNBUFFERED=1
+EnvironmentFile=/etc/mudrelay/.env
+ExecStart=/home/mudrelay/.local/bin/mudrelay serve
+Restart=on-failure
+RestartSec=5
+# On stop the relay closes every connection with 1001 and waits for the game to
+# take what clients sent. That takes at most 2 x RELAY_PING_TIMEOUT + 5 seconds
+# (45 s with the default of 20). Raise this if you raise RELAY_PING_TIMEOUT.
+TimeoutStopSec=60s
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+# AF_UNIX is needed: Python's asyncio event loop wakes itself through a
+# socketpair, and the relay does not start without it.
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+# Two descriptors per connection: the client and the game.
+LimitNOFILE=8192
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=mudrelay
+
+[Install]
+WantedBy=multi-user.target
