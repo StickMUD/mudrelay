@@ -101,3 +101,34 @@ def test_direct_mode_needs_the_insecure_switch():
 def test_risky_settings_warn(env, name):
     warnings = config.warnings(config.load({"RELAY_GAME": "127.0.0.1:4000", **env}))
     assert sum(name in w.split(" ", 1)[0] for w in warnings) == 1
+
+
+def test_ping_defaults():
+    s = config.load({"RELAY_GAME": "127.0.0.1:4000"})
+    assert (s.ping_interval, s.ping_timeout) == (30.0, 20.0)
+
+
+def test_ping_interval_zero_turns_pings_off():
+    s = config.load({"RELAY_GAME": "g:1", "RELAY_PING_INTERVAL": "0"})
+    assert s.ping_interval is None
+
+
+def test_fractional_ping_settings():
+    s = config.load({"RELAY_GAME": "g:1", "RELAY_PING_INTERVAL": "0.2", "RELAY_PING_TIMEOUT": "0.5"})
+    assert (s.ping_interval, s.ping_timeout) == (0.2, 0.5)
+
+
+@pytest.mark.parametrize(
+    "name,value",
+    [
+        ("RELAY_PING_INTERVAL", "-1"),
+        ("RELAY_PING_INTERVAL", "x"),
+        ("RELAY_PING_INTERVAL", "inf"),
+        ("RELAY_PING_TIMEOUT", "0"),
+        ("RELAY_PING_TIMEOUT", "x"),
+        ("RELAY_PING_TIMEOUT", "nan"),
+    ],
+)
+def test_bad_ping_settings(name, value):
+    with pytest.raises(ValueError, match=name):
+        config.load({"RELAY_GAME": "g:1", name: value})

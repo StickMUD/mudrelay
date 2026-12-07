@@ -7,6 +7,7 @@ variable's name, so ``serve`` refuses to start instead of running degraded.
 from __future__ import annotations
 
 import ipaddress
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 
@@ -17,6 +18,8 @@ KEYS: tuple[str, ...] = (
     "RELAY_TRUSTED_PROXY_HOPS",
     "RELAY_HANDOFF",
     "RELAY_ALLOW_INSECURE",
+    "RELAY_PING_INTERVAL",
+    "RELAY_PING_TIMEOUT",
 )
 
 HANDOFF_MODES = ("proxy-v1", "off")
@@ -34,6 +37,8 @@ class Settings:
     trusted_proxy_hops: int = 1
     handoff: str = "proxy-v1"
     allow_insecure: bool = False
+    ping_interval: float | None = 30.0
+    ping_timeout: float = 20.0
 
 
 def is_loopback(host: str) -> bool:
@@ -59,6 +64,18 @@ def _flag(env: Mapping[str, str], name: str) -> bool:
     if raw == "1":
         return True
     raise ValueError(f"{name} must be 0 or 1, not {raw!r}")
+
+
+def _seconds(env: Mapping[str, str], name: str, default: str, *, zero_ok: bool) -> float:
+    raw = _value(env, name) or default
+    try:
+        value = float(raw)
+    except ValueError:
+        raise ValueError(f"{name} must be a number of seconds, not {raw!r}") from None
+    if not math.isfinite(value) or value < 0 or (value == 0 and not zero_ok):
+        least = "0 or more" if zero_ok else "more than 0"
+        raise ValueError(f"{name} must be {least} seconds, not {raw!r}")
+    return value
 
 
 def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
@@ -130,6 +147,8 @@ def load(env: Mapping[str, str]) -> Settings:
         trusted_proxy_hops=hops,
         handoff=handoff,
         allow_insecure=allow_insecure,
+        ping_interval=_seconds(env, "RELAY_PING_INTERVAL", "30", zero_ok=True) or None,
+        ping_timeout=_seconds(env, "RELAY_PING_TIMEOUT", "20", zero_ok=False),
     )
 
 

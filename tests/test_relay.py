@@ -157,7 +157,8 @@ def _open_fds() -> int:
 
 async def test_client_leaving_a_stalled_game_releases_the_game_socket(game, make_relay):
     game.read = False
-    relay = await make_relay()
+    # The game gets the ping timeout to take what the client sent before leaving.
+    relay = await make_relay(RELAY_PING_TIMEOUT="0.5")
     before = _open_fds()
     ws = await client(relay)
     conn = await game.next_conn()

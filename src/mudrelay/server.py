@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import http
+import signal
 from collections.abc import Callable, Sequence
 
 from websockets.asyncio.server import Server, ServerConnection, serve
@@ -15,6 +16,7 @@ from . import address, config, handoff
 from .config import Settings
 
 CHUNK = 65536
+GAME_CONNECT_TIMEOUT = 5
 
 # All three mean "the full telnet stream in binary frames"
 # (https://mudstandards.org/websocket/), in the relay's order of preference.
@@ -44,7 +46,7 @@ class Relay:
         self.settings = settings
         self.log = log
         self._server: Server | None = None
-        self._active = 0
+        self._clients: set[ServerConnection] = set()
 
     async def start(self) -> None:
         s = self.settings
@@ -55,7 +57,11 @@ class Relay:
             process_request=self._process_request,
             select_subprotocol=select_subprotocol,
             compression=None,
-            ping_interval=None,
+            ping_interval=s.ping_interval,
+            ping_timeout=s.ping_timeout,
+            # A peer that does not answer a close within the ping timeout is as
+            # unresponsive as one that misses a ping; the library default is 10 s.
+            close_timeout=s.ping_timeout,
             max_size=None,
         )
         host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
@@ -69,11 +75,20 @@ class Relay:
 
     @property
     def active(self) -> int:
-        return self._active
+        return len(self._clients)
 
     async def close(self) -> None:
         self._server.close()
-        await self._server.wait_closed()
+        try:
+            async with asyncio.timeout(self.settings.ping_timeout):
+                await self._server.wait_closed()
+        except TimeoutError:
+            # A client that is not reading never takes the 1001 close frame,
+            # and the library waits for the frame to be written before its own
+            # close timeout starts.
+            for ws in self._clients:
+                ws.transport.abort()
+            await self._server.wait_closed()
 
     async def wait_closed(self) -> None:
         await self._server.wait_closed()
@@ -118,11 +133,18 @@ class Relay:
         return None
 
     async def _handler(self, ws: ServerConnection) -> None:
-        self._active += 1
+        self._clients.add(ws)
         try:
             s = self.settings
             client = ws.client  # set by _process_request; read before contacting the game
-            reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
+            try:
+                async with asyncio.timeout(GAME_CONNECT_TIMEOUT):
+                    reader, writer = await asyncio.open_connection(s.game_host, s.game_port)
+            except (OSError, TimeoutError) as exc:
+                game = f"[{s.game_host}]" if ":" in s.game_host else s.game_host
+                self.log(f"[relay] game unreachable at {game}:{s.game_port} ({type(exc).__name__})")
+                await ws.close(1011, "game unreachable")
+                return
             try:
                 if s.handoff == "proxy-v1":
                     writer.write(handoff.proxy_v1(client.address, s.game_port))
@@ -136,14 +158,25 @@ class Relay:
                 else:
                     writer.close()
         finally:
-            self._active -= 1
+            self._clients.discard(ws)
 
     async def _copy(
         self, ws: ServerConnection, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
+        s = self.settings
+        # The longest keepalive lets a silent client live. The library's ping
+        # waits behind a send the client is not reading, so it cannot enforce it.
+        send_limit = (s.ping_interval or 0) + s.ping_timeout
+
         async def game_to_client() -> None:
             while data := await reader.read(CHUNK):
-                await ws.send(data)
+                try:
+                    async with asyncio.timeout(send_limit):
+                        await ws.send(data)
+                except TimeoutError:
+                    # A close frame would queue behind the data it is not reading.
+                    ws.transport.abort()
+                    return
 
         async def client_to_game() -> None:
             while True:
@@ -153,13 +186,24 @@ class Relay:
         # The third waiter matters: when the game has stopped reading and sends
         # nothing, one copy loop is blocked in drain() and the other in read(),
         # and neither would notice the client leaving.
-        tasks = [
-            asyncio.create_task(game_to_client()),
-            asyncio.create_task(client_to_game()),
-            asyncio.create_task(ws.wait_closed()),
-        ]
+        from_game = asyncio.create_task(game_to_client())
+        to_game = asyncio.create_task(client_to_game())
+        client_gone = asyncio.create_task(ws.wait_closed())
+        tasks = [from_game, to_game, client_gone]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+            if not from_game.done():
+                # The client side ended first. What it sent before leaving is
+                # still on its way: frames the library has queued, then the
+                # write buffer, which drain() does not empty. The game gets the
+                # ping timeout to take all of it; the caller aborts the rest.
+                try:
+                    async with asyncio.timeout(s.ping_timeout):
+                        await asyncio.wait([to_game])
+                        writer.close()
+                        await writer.wait_closed()
+                except OSError:  # TimeoutError included
+                    pass
         finally:
             for task in tasks:
                 task.cancel()
@@ -172,6 +216,13 @@ class Relay:
 
 
 async def run(settings: Settings) -> None:
+    """Run until SIGTERM or SIGINT, then close every connection (1001) and return."""
     relay = Relay(settings)
     await relay.start()
+    loop = asyncio.get_running_loop()
+    stopping: list[asyncio.Task] = []
+    for sig in (signal.SIGTERM, signal.SIGINT):
+        loop.add_signal_handler(sig, lambda: stopping.append(asyncio.create_task(relay.close())))
     await relay.wait_closed()
+    if stopping:
+        await stopping[0]

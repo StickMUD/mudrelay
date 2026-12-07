@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import base64
 import os
 import socket
 import sys
@@ -31,6 +32,45 @@ def client(relay, path: str = "/", headers=None, **kw):
         compression=None,
         **kw,
     )
+
+
+async def raw_ws(relay, headers=None):
+    """Complete a WebSocket handshake by hand and return the raw streams.
+
+    Nothing on the other end answers pings or close frames: tests use it to
+    play a client that has stopped responding.
+    """
+    headers = PROXY_HEADERS if headers is None else headers
+    reader, writer = await asyncio.open_connection("127.0.0.1", relay.port)
+    key = base64.b64encode(os.urandom(16)).decode()
+    extra = "".join(f"{k}: {v}\r\n" for k, v in headers.items())
+    writer.write(
+        (
+            "GET / HTTP/1.1\r\nHost: localhost\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Key: {key}\r\n"
+            f"Sec-WebSocket-Version: 13\r\n{extra}\r\n"
+        ).encode()
+    )
+    await writer.drain()
+    head = await reader.readuntil(b"\r\n\r\n")
+    assert head.startswith(b"HTTP/1.1 101"), head
+    return reader, writer
+
+
+def close_code(data: bytes) -> int | None:
+    """The code in the last close frame among unmasked server frames, or None."""
+    code, i = None, 0
+    while i + 2 <= len(data):
+        opcode, length = data[i] & 0x0F, data[i + 1] & 0x7F
+        i += 2
+        if length == 126:
+            length, i = int.from_bytes(data[i : i + 2], "big"), i + 2
+        elif length == 127:
+            length, i = int.from_bytes(data[i : i + 8], "big"), i + 8
+        payload, i = data[i : i + length], i + length
+        if opcode == 0x8 and len(payload) >= 2:
+            code = int.from_bytes(payload[:2], "big")
+    return code
 
 
 async def eventually(predicate, timeout: float = 2.0) -> None:
