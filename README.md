@@ -32,7 +32,7 @@ shape.
 
     pipx install mudrelay            # or: pip install mudrelay
 
-Until the first release is on PyPI, install from the repository:
+To run the development version from `main` instead:
 
     pipx install git+https://github.com/StickMUD/mudrelay
 

@@ -1,0 +1,52 @@
+name: release
+on:
+  push:
+    tags: ["v*"]
+permissions:
+  contents: read
+jobs:
+  # A tag must not publish a red tree, and PyPI versions are permanent and
+  # non-reusable: a tag that disagrees with mudrelay.__version__ would either
+  # re-publish an old version or fail at the upload, leaving a GitHub release
+  # pointing at nothing. Both are checked before anything is built.
+  test:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python: ["3.11", "3.12", "3.13", "3.14"]
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "${{ matrix.python }}" }
+      - run: pip install -e ".[dev]"
+      - name: Tag matches mudrelay.__version__
+        run: |
+          version=$(python -c 'import mudrelay; print(mudrelay.__version__)')
+          tag="${GITHUB_REF_NAME#v}"
+          echo "tag $GITHUB_REF_NAME -> $tag, package version $version"
+          test "$tag" = "$version"
+      - run: ruff check src tests
+      - run: pytest -q
+  build:
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        with: { python-version: "3.12" }
+      - run: pip install build twine && python -m build && twine check dist/*
+      - uses: actions/upload-artifact@v4
+        with: { name: dist, path: dist/ }
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      id-token: write
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with: { name: dist, path: dist/ }
+      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: softprops/action-gh-release@v2
+        with: { files: dist/* }

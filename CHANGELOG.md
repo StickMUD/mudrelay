@@ -1,0 +1,11 @@
+# Changelog
+
+## 0.1.0 — unreleased
+
+First public release.
+
+- A loopback WebSocket relay that copies a telnet MUD's byte stream, unchanged, to and from one configured game port, with the `telnet.mudstandards.org`, `telnet` and `binary` subprotocols.
+- A PROXY protocol v1 hand-off that tells the game the client's real address, read from the reverse proxy's `X-Forwarded-For`; clients that did not arrive over TLS are refused by default.
+- Limits: a message size cap, total and per-address connection caps, an origin deny list, keepalive pings, and bounded memory per connection.
+- `mudrelay serve` and `mudrelay check`.
+- Docs for web clients, game authors and operators, hand-off test vectors, a systemd unit, and nginx and Apache configs.

@@ -44,9 +44,9 @@ cd ~/mudrelay-src
 git checkout "v$(sudo -u mudrelay /home/mudrelay/.local/bin/mudrelay --version | cut -d' ' -f2)"
 ```
 
-If you installed from the repository rather than a release (the version ends
-in `.dev0`), there is no tag to check out: check out the commit you installed
-instead, which is `main` if you installed it just now.
+If you installed from the repository rather than from PyPI, check out the
+commit you installed instead, which is `main` if you installed it just now:
+the version it reports may not have a tag yet.
 
 No git? Download and unpack the tarball instead:
 
