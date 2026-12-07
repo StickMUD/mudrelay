@@ -4,7 +4,7 @@
 # files, the documentation with the hand-off test vectors, and the test suite
 # so the package can be verified from source. The design and plan under
 # docs/superpowers/ are left out.
-include .env.example
+include .env.example CHANGELOG.md SECURITY.md
 recursive-include deploy *
 recursive-include docs *.md *.json
 prune docs/superpowers
