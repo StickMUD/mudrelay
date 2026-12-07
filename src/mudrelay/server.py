@@ -291,7 +291,11 @@ class Relay:
         tasks = [from_game, to_game, client_gone]
         try:
             await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
-            game_first = from_game.done()
+            # A send to a client that has gone ends game_to_client too, in the
+            # same step as client_gone; that is still the client leaving first.
+            game_first = from_game.done() and not (
+                not from_game.cancelled() and isinstance(from_game.exception(), ConnectionClosed)
+            )
             if not game_first:
                 # The client side ended first. What it sent before leaving is
                 # still on its way: frames the library has queued, then the
@@ -300,6 +304,16 @@ class Relay:
                 try:
                     async with asyncio.timeout(s.ping_timeout):
                         await asyncio.wait([to_game])
+                        # End with a FIN after the last byte, and keep reading
+                        # until the game closes. Closing a socket that still
+                        # has unread game output in it sends a reset, and a
+                        # reset makes the game's kernel discard what the game
+                        # has not read yet.
+                        from_game.cancel()
+                        await asyncio.wait([from_game])  # it may be in reader.read()
+                        writer.write_eof()
+                        while await reader.read(CHUNK):
+                            pass
                         writer.close()
                         await writer.wait_closed()
                 except OSError:  # TimeoutError included

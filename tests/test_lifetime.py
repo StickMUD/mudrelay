@@ -236,6 +236,31 @@ async def test_client_close_into_a_slow_game_delivers_everything(game, make_rela
     assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
 
 
+async def test_client_close_into_a_busy_game_delivers_everything(game, make_relay):
+    # A game nearly always has output in flight. The client's last messages
+    # (its "quit") must still reach a game that is busy writing and has not
+    # read them yet when the client leaves.
+    game.read = False
+    relay = await make_relay()
+    payload = os.urandom(10 * 65536)
+    # The relay cannot read the close frame while the game is not reading;
+    # the client gives up on the closing handshake after a second.
+    async with client(relay, close_timeout=1) as ws:
+        conn = await game.next_conn()
+        chatter = asyncio.create_task(_chatter(conn))
+        for i in range(0, len(payload), 65536):
+            await ws.send(payload[i : i + 65536])
+        await asyncio.sleep(0.2)
+    await asyncio.sleep(0.3)
+    conn.resume()
+    try:
+        await asyncio.wait_for(conn.closed.wait(), 5)
+    finally:
+        chatter.cancel()
+    assert len(conn.received) == len(payload)
+    assert hashlib.sha256(conn.received).digest() == hashlib.sha256(payload).digest()
+
+
 async def test_close_sends_1001(game, make_relay):
     relay = await make_relay()
     first = await client(relay)

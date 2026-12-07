@@ -31,6 +31,7 @@ class StubConn:
                 await self._reading.wait()
                 data = await self.reader.read(CHUNK)
                 if not data:
+                    self.writer.close()  # as a game does when its player is gone
                     break
                 self._take(data)
                 self._changed.set()
