@@ -393,7 +393,9 @@ and exit code 2, when:
   out of range;
 - `RELAY_BIND` is not loopback and `RELAY_ALLOW_NONLOOPBACK_BIND` is not `1`;
 - `RELAY_TRUSTED_PROXY_HOPS` is `0` and `RELAY_ALLOW_INSECURE` is not `1`;
-- `RELAY_HANDOFF` is not a known mode.
+- `RELAY_HANDOFF` is not a known mode;
+- a `RELAY_DENY_ORIGINS` entry is neither `null` nor an origin as a browser
+  sends it (`scheme://host[:port]`, punycode host, no default port).
 
 Not refused, but warned about at startup and by `check`: a `RELAY_GAME` host
 that is not loopback (the stream and the hand-off would cross a network in the

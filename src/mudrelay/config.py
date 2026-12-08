@@ -8,8 +8,10 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 KEYS: tuple[str, ...] = (
     "RELAY_BIND",
@@ -30,6 +32,11 @@ KEYS: tuple[str, ...] = (
 HANDOFF_MODES = ("proxy-v1", "off")
 
 DEFAULT_BIND = "127.0.0.1:7710"
+
+DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+HOST_NAME = re.compile(r"[a-z0-9_.-]+")
+# A host whose last label is a number is read as IPv4 and rewritten by a browser.
+NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
 
 
 @dataclass(frozen=True)
@@ -102,6 +109,42 @@ def _count(env: Mapping[str, str], name: str, default: int) -> int:
     return value
 
 
+def _is_origin(entry: str) -> bool:
+    """True if the lowercased ``entry`` is written exactly as a browser sends ``Origin``."""
+    if entry == "null":
+        return True
+    try:
+        parts = urlsplit(entry)
+        port = parts.port
+    except ValueError:
+        return False
+    host = parts.hostname
+    if not parts.scheme or not host:
+        return False
+    if ":" in host:  # an IPv6 literal, from inside the brackets
+        try:
+            ip = ipaddress.IPv6Address(host)
+        except ValueError:
+            return False
+        if ip.scope_id is not None:
+            return False
+        if ip.ipv4_mapped:  # a browser writes it in hex; Python in dotted form
+            n = int(ip)
+            host = f"[::ffff:{n >> 16 & 0xFFFF:x}:{n & 0xFFFF:x}]"
+        else:
+            host = f"[{ip.compressed}]"
+    elif not HOST_NAME.fullmatch(host):
+        return False
+    elif NUMBER_LABEL.fullmatch(host.removesuffix(".").rpartition(".")[2]):
+        try:
+            ipaddress.IPv4Address(host)  # only the dotted form a browser sends
+        except ValueError:
+            return False
+    if port is not None and port == DEFAULT_PORTS.get(parts.scheme):
+        return False  # a browser leaves the scheme's default port out
+    return entry == f"{parts.scheme}://{host}" + ("" if port is None else f":{port}")
+
+
 def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
     """Split ``host:port`` or ``[v6]:port``."""
     if raw.startswith("["):
@@ -121,10 +164,11 @@ def _host_port(name: str, raw: str, *, min_port: int) -> tuple[str, int]:
             raise ValueError(f"{name} must put an IPv6 address in brackets, as [address]:port, not {raw!r}")
     if not host:
         raise ValueError(f"{name} has no host: {raw!r}")
-    try:
-        port = int(port_s)
-    except ValueError:
-        raise ValueError(f"{name} port must be a number, not {port_s!r}") from None
+    if any(c.isspace() for c in host):
+        raise ValueError(f"{name} host must not contain whitespace: {raw!r}")
+    if not (port_s.isascii() and port_s.isdigit()):
+        raise ValueError(f"{name} port must be a number, not {port_s!r}")
+    port = int(port_s)
     if not min_port <= port <= 65535:
         raise ValueError(f"{name} port must be {min_port} to 65535, not {port}")
     return host, port
@@ -162,6 +206,17 @@ def load(env: Mapping[str, str]) -> Settings:
             "RELAY_TRUSTED_PROXY_HOPS=0 is direct mode, which trusts no proxy and so can "
             "never see an encrypted client; it needs RELAY_ALLOW_INSECURE=1"
         )
+    deny_origins = set()
+    for entry in _value(env, "RELAY_DENY_ORIGINS").split(","):
+        origin = entry.strip().lower()
+        if origin and not _is_origin(origin):
+            raise ValueError(
+                f"RELAY_DENY_ORIGINS entry {entry.strip()!r} is not an origin as a browser "
+                "sends it; write scheme://host or scheme://host:port, or null, with no path, "
+                "a punycode host and no default port such as :443"
+            )
+        if origin:
+            deny_origins.add(origin)
     return Settings(
         bind_host=bind_host,
         bind_port=bind_port,
@@ -176,9 +231,7 @@ def load(env: Mapping[str, str]) -> Settings:
         max_message_bytes=_count(env, "RELAY_MAX_MESSAGE_BYTES", 65536),
         max_connections=_count(env, "RELAY_MAX_CONNECTIONS", 500),
         max_connections_per_address=_count(env, "RELAY_MAX_CONNECTIONS_PER_ADDRESS", 8),
-        deny_origins=frozenset(
-            o.strip().lower() for o in _value(env, "RELAY_DENY_ORIGINS").split(",") if o.strip()
-        ),
+        deny_origins=frozenset(deny_origins),
         compression=_flag(env, "RELAY_COMPRESSION"),
         unknown_keys=tuple(sorted(k for k in env if k.startswith("RELAY_") and k not in KEYS)),
     )
