@@ -291,8 +291,8 @@ at least one known name or offer no list at all.
   delivered, even while the game is sending output: after the last byte the
   relay sends end-of-file, stops copying game output, and reads and discards
   it until the game closes its side. It does not close first, because closing
-  a socket with unread input sends a reset, and a reset makes the game's
-  kernel discard what the game has not read yet. The game gets
+  a socket with unread input sends a reset, and a reset throws away the
+  client's bytes still queued in the relay's kernel. The game gets
   `RELAY_PING_TIMEOUT` for all of this, then its socket is closed. Whatever a
   game that is not reading has left untaken when that time runs out is
   dropped.

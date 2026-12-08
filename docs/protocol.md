@@ -168,7 +168,8 @@ game must agree on that setting; see [integrating.md](integrating.md).
   byte, and should then close the connection as it does for any player who
   hangs up. The relay waits up to `RELAY_PING_TIMEOUT` for that close. A
   game that has stopped reading and has not taken all of the client's bytes
-  by then gets a reset instead: whatever it had not read is lost.
+  by then gets a reset instead. Bytes already in its receive buffer can
+  still be read; any still on their way are lost.
 - Unless the operator has turned on `RELAY_ALLOW_INSECURE`, every client
   arrived over TLS. PROXY v1 has no field for that; it is a policy of the
   relay, not part of the line.

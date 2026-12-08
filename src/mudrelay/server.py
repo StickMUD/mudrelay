@@ -330,8 +330,8 @@ class Relay:
                         # End with a FIN after the last byte, and keep reading
                         # until the game closes. Closing a socket that still
                         # has unread game output in it sends a reset, and a
-                        # reset makes the game's kernel discard what the game
-                        # has not read yet.
+                        # reset throws away the client's bytes still queued in
+                        # the relay's kernel for the game.
                         from_game.cancel()
                         await asyncio.wait([from_game])  # it may be in reader.read()
                         writer.write_eof()
