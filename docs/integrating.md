@@ -43,17 +43,22 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
    arrived encrypted. A game that relies on this must never run its relay with
    that switch on.** PROXY v1 has no field for encryption, so the relay
    guarantees it by refusing everyone else instead.
-9. **With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
-   port are the telnet stream, every player's address is the loopback peer,
-   and the game must skip points 2 to 4. The relay and the game have to agree
-   on this setting.** A game that expects the line will reject the first
-   command it receives, and a game that does not expect it will treat the line
-   as player input.
+9. **A game that ends a relayed connection itself (a ban, a full game, a
+   message and then a disconnect) should read the line first.** Closing a
+   socket that still has unread input sends a reset instead of an orderly
+   close, and on Linux the reset can throw away the output written just before
+   it, so the player never sees the message.
+10. **With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
+    port are the telnet stream, every player's address is the loopback peer,
+    and the game must skip points 2 to 4. The relay and the game have to agree
+    on this setting.** A game that expects the line will reject the first
+    command it receives, and a game that does not expect it will treat the
+    line as player input.
 
 ## Parsing the line
 
 In driver-neutral pseudocode, for a connection that has just arrived.
-`HANDOFF` is false only when the relay runs with `RELAY_HANDOFF=off` (point 9):
+`HANDOFF` is false only when the relay runs with `RELAY_HANDOFF=off` (point 10):
 
 ```text
 on connect(conn):
