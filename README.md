@@ -23,7 +23,8 @@ browser / app --wss--> nginx or Apache (TLS) --ws--> mudrelay (loopback) --TCP--
   its relay port, so site bans and logs work for web players too.
 - **Nothing secret in the logs.** No payload byte, request path or query string
   is ever logged.
-- **One process, one env file.** Python 3.11+ and the `websockets` package.
+- **One process, one env file.** Python 3.11+ and the `websockets` package,
+  on Linux or another POSIX system; it does not run on Windows.
 
 It is a sibling of [`mudauth`](https://github.com/StickMUD/mudauth) and keeps its
 shape.

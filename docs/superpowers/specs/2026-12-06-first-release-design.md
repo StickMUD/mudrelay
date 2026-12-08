@@ -248,12 +248,16 @@ their own parser against the same file.
 8. With `RELAY_ALLOW_INSECURE` off (the default), every relayed connection
    arrived encrypted. A game that relies on this must never run its relay
    with that switch on.
-9. With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
-   port are the telnet stream, every player's address is the loopback peer,
-   and the game must skip points 2 to 4. The relay and the game have to agree
-   on this setting: a game that expects the line will reject the first
-   command it receives, and a game that does not expect it will treat the
-   line as player input.
+9. A game that ends a relayed connection itself should first read what has
+   arrived: the line, and any client bytes after it. Closing a socket with
+   unread input sends a reset, which throws away any output the game's
+   kernel has not yet sent on.
+10. With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
+    port are the telnet stream, every player's address is the loopback peer,
+    and the game must skip points 2 to 4. The relay and the game have to
+    agree on this setting: a game that expects the line will reject the first
+    command it receives, and a game that does not expect it will treat the
+    line as player input.
 
 ### Subprotocols (R5, R6)
 

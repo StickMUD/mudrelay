@@ -17,6 +17,7 @@ classifiers = [
   "Environment :: No Input/Output (Daemon)",
   "Framework :: AsyncIO",
   "Intended Audience :: System Administrators",
+  "Operating System :: POSIX",
   "Programming Language :: Python :: 3 :: Only",
   "Programming Language :: Python :: 3.11",
   "Programming Language :: Python :: 3.12",
