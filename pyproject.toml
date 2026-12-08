@@ -25,7 +25,10 @@ classifiers = [
   "Topic :: Games/Entertainment :: Multi-User Dungeons (MUD)",
   "Topic :: Internet :: Proxy Servers",
 ]
-dependencies = ["websockets>=17"]
+# The relay reads websockets 17.x internals (protocol.close_sent,
+# close_rcvd_then_sent, transport.abort); raise the bound after testing a
+# new major version.
+dependencies = ["websockets>=17,<18"]
 
 [project.optional-dependencies]
 dev = ["ruff>=0.6", "pytest>=8", "pytest-asyncio>=0.24", "build", "twine"]
