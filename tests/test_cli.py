@@ -1,5 +1,7 @@
 import asyncio
 import os
+import socket
+import sys
 
 import pytest
 
@@ -116,3 +118,27 @@ async def test_serve_bind_flag_overrides(game, spawn_relay):
     assert port != 1
     status, _, _ = await http_get(port, "/healthz")
     assert status == 200
+
+
+async def test_serve_on_a_port_in_use_says_so_without_a_traceback(game):
+    taken = socket.socket()
+    taken.bind(("127.0.0.1", 0))
+    taken.listen()
+    port = taken.getsockname()[1]
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
+    env.update(RELAY_BIND=f"127.0.0.1:{port}", RELAY_GAME=f"127.0.0.1:{game.port}")
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable, "-m", "mudrelay.cli", "serve",
+            env=env,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+        )
+        async with asyncio.timeout(10):
+            _, err = await proc.communicate()
+    finally:
+        taken.close()
+    assert proc.returncode == 1
+    assert err.decode().splitlines() == [
+        f"[relay] cannot listen on 127.0.0.1:{port}: Address already in use"
+    ]
