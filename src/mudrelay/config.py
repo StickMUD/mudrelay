@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import ipaddress
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from urllib.parse import urlsplit
@@ -33,6 +34,9 @@ HANDOFF_MODES = ("proxy-v1", "off")
 DEFAULT_BIND = "127.0.0.1:7710"
 
 DEFAULT_PORTS = {"http": 80, "https": 443, "ws": 80, "wss": 443}
+HOST_NAME = re.compile(r"[a-z0-9_.-]+")
+# A host whose last label is a number is read as IPv4 and rewritten by a browser.
+NUMBER_LABEL = re.compile(r"[0-9]+|0x[0-9a-f]*")
 
 
 @dataclass(frozen=True)
@@ -115,14 +119,27 @@ def _is_origin(entry: str) -> bool:
     except ValueError:
         return False
     host = parts.hostname
-    if not parts.scheme or not host or not host.isascii() or any(c.isspace() for c in host):
+    if not parts.scheme or not host:
         return False
-    try:
-        ip = ipaddress.ip_address(host)
-    except ValueError:
-        pass
-    else:
-        host = f"[{ip.compressed}]" if ip.version == 6 else ip.compressed
+    if ":" in host:  # an IPv6 literal, from inside the brackets
+        try:
+            ip = ipaddress.IPv6Address(host)
+        except ValueError:
+            return False
+        if ip.scope_id is not None:
+            return False
+        if ip.ipv4_mapped:  # a browser writes it in hex; Python in dotted form
+            n = int(ip)
+            host = f"[::ffff:{n >> 16 & 0xFFFF:x}:{n & 0xFFFF:x}]"
+        else:
+            host = f"[{ip.compressed}]"
+    elif not HOST_NAME.fullmatch(host):
+        return False
+    elif NUMBER_LABEL.fullmatch(host.removesuffix(".").rpartition(".")[2]):
+        try:
+            ipaddress.IPv4Address(host)  # only the dotted form a browser sends
+        except ValueError:
+            return False
     if port is not None and port == DEFAULT_PORTS.get(parts.scheme):
         return False  # a browser leaves the scheme's default port out
     return entry == f"{parts.scheme}://{host}" + ("" if port is None else f":{port}")

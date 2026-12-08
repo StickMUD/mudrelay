@@ -182,6 +182,15 @@ def test_bad_caps(name, value):
         "http://evil.example:80",
         "https://b\u00fccher.example",
         "http://[0:0::1]",
+        "https://*.example.com",
+        "http://[::ffff:127.0.0.1]",
+        "http://[fe80::1%25eth0]",
+        "http://127.0.0.1.",
+        "http://127.1",
+        "http://0x7f.1",
+        "http://foo.123",
+        "http://ex%41mple.com",
+        "http://a\\b",
     ],
 )
 def test_deny_origins_entry_that_is_not_an_origin_is_refused(entry):
@@ -191,7 +200,10 @@ def test_deny_origins_entry_that_is_not_an_origin_is_refused(entry):
 
 
 def test_deny_origins_accepts_ports_ipv6_and_null():
-    entries = "http://evil.example:8080,https://[::1]:8443,https://xn--bcher-kva.example,null"
+    entries = (
+        "http://evil.example:8080,https://[::1]:8443,https://xn--bcher-kva.example,null,"
+        "http://[::ffff:7f00:1],http://127.0.0.1,http://example.com.,chrome-extension://abcdef"
+    )
     s = config.load({"RELAY_GAME": "g:1", "RELAY_DENY_ORIGINS": entries})
     assert s.deny_origins == frozenset(entries.split(","))
 
