@@ -45,10 +45,10 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
    guarantees it by refusing everyone else instead.
 9. **A game that ends a relayed connection itself (a ban, a full game, a
    message and then a disconnect) should first read what has arrived: the
-   line, and any client bytes after it.** Closing a
-   socket that still has unread input sends a reset instead of an orderly
-   close, and on Linux the reset can throw away the output written just before
-   it, so the player never sees the message.
+   line, and any client bytes after it.** Closing a socket that still has
+   unread input sends a reset instead of an orderly close, and the reset
+   throws away any output the game's kernel has not yet sent on, so the
+   player may never see the message.
 10. **With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
     port are the telnet stream, every player's address is the loopback peer,
     and the game must skip points 2 to 4. The relay and the game have to agree
@@ -145,7 +145,7 @@ a public port, and confirm that it:
 - passes the bytes after the header to the telnet layer unchanged, including
   any that arrived in the same read.
 
-Points 1 and 6 to 9 of the contract still apply.
+Points 1 and 6 to 10 of the contract still apply.
 
 ## MSSP
 

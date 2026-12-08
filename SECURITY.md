@@ -22,11 +22,11 @@ lets a client that pads the header choose its own. A request whose header does
 not reach the configured position is refused and logged with a
 `[relay][security]` prefix, never relayed with the loopback peer's address.
 
-By default the relay refuses any client whose proxy does not report `https` or `wss` in
-`X-Forwarded-Proto`, so a game may treat every relayed connection as encrypted.
-`RELAY_ALLOW_INSECURE=1` turns that off, for development; a game that relies on
-encryption must not run its relay with it on. Behind more than one proxy, the
-relay can only know what the adjacent proxy reports; see
+By default the relay refuses any client whose proxy does not report `https` or
+`wss` in `X-Forwarded-Proto`, so a game may treat every relayed connection as
+encrypted. `RELAY_ALLOW_INSECURE=1` turns that off, for development; a game
+that relies on encryption must not run its relay with it on. Behind more than
+one proxy, the relay can only know what the adjacent proxy reports; see
 [docs/deploy.md](docs/deploy.md#more-than-one-proxy).
 
 The game's relay port is the game's to protect. The hand-off line is a claim
