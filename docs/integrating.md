@@ -44,7 +44,8 @@ PROXY TCP4 203.0.113.7 127.0.0.1 0 4000\r\n
    that switch on.** PROXY v1 has no field for encryption, so the relay
    guarantees it by refusing everyone else instead.
 9. **A game that ends a relayed connection itself (a ban, a full game, a
-   message and then a disconnect) should read the line first.** Closing a
+   message and then a disconnect) should first read what has arrived: the
+   line, and any client bytes after it.** Closing a
    socket that still has unread input sends a reset instead of an orderly
    close, and on Linux the reset can throw away the output written just before
    it, so the player never sees the message.
