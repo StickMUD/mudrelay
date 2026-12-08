@@ -90,6 +90,10 @@ code 2, on a missing or unusable value, a non-loopback `RELAY_BIND` without
 `RELAY_ALLOW_NONLOOPBACK_BIND=1`, or direct mode without
 `RELAY_ALLOW_INSECURE=1`. `mudrelay check` exits 2 on the same configurations,
 1 when it has a warning or the game does not answer, and 0 when all is well.
+When `serve` cannot listen on `RELAY_BIND`, because the port is taken, the
+address is not on this host, the name does not resolve or the port needs
+privileges, it prints `[relay] cannot listen on <host:port>: <reason>` and
+exits 1.
 
 ## Security model
 
