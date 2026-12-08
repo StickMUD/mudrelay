@@ -403,8 +403,8 @@ clear, and the game could no longer check for a loopback peer),
 ### Commands (R25, R26)
 
 - `mudrelay serve [--env-file FILE] [--bind HOST:PORT]`. When it cannot listen
-  on `RELAY_BIND` (the port is taken, the address is not on this host, or the
-  port needs privileges), it prints `[relay] cannot listen on <host:port>:
+  on `RELAY_BIND` (the port is taken, the address is not on this host, the
+  name does not resolve, or the port needs privileges), it prints `[relay] cannot listen on <host:port>:
   <reason>` on stderr and exits 1.
 - `mudrelay check [--env-file FILE]` prints the effective settings and any
   warnings, then opens a TCP connection to `RELAY_GAME` and closes it without

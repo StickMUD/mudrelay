@@ -120,25 +120,69 @@ async def test_serve_bind_flag_overrides(game, spawn_relay):
     assert status == 200
 
 
+async def _serve_stderr(env_update, stdout=asyncio.subprocess.DEVNULL):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
+    env.update(env_update)
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-m", "mudrelay.cli", "serve",
+        env=env,
+        stdout=stdout,
+        stderr=asyncio.subprocess.PIPE,
+    )
+    try:
+        async with asyncio.timeout(10):
+            _, err = await proc.communicate()
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    return proc.returncode, err.decode()
+
+
+async def test_serve_on_a_name_that_does_not_resolve_gives_the_resolver_reason(game):
+    port = unused_port()
+    try:
+        socket.getaddrinfo("nosuchhost.invalid", port)
+    except socket.gaierror as exc:
+        reason = exc.strerror
+    else:
+        pytest.skip("this resolver answers for .invalid")
+    code, err = await _serve_stderr(
+        {
+            "RELAY_BIND": f"nosuchhost.invalid:{port}",
+            "RELAY_ALLOW_NONLOOPBACK_BIND": "1",
+            "RELAY_GAME": f"127.0.0.1:{game.port}",
+        }
+    )
+    assert code == 1
+    assert err.splitlines()[-1] == f"[relay] cannot listen on nosuchhost.invalid:{port}: {reason}"
+
+
+async def test_a_broken_stdout_after_listening_is_not_called_a_listen_failure(game):
+    read_end, write_end = os.pipe()
+    os.close(read_end)  # the first line the relay writes meets a broken pipe
+    try:
+        code, err = await _serve_stderr(
+            {"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"},
+            stdout=write_end,
+        )
+    finally:
+        os.close(write_end)
+    assert code != 0
+    assert "cannot listen" not in err
+    assert "BrokenPipeError" in err
+
+
 async def test_serve_on_a_port_in_use_says_so_without_a_traceback(game):
     taken = socket.socket()
     taken.bind(("127.0.0.1", 0))
     taken.listen()
     port = taken.getsockname()[1]
-    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
-    env.update(RELAY_BIND=f"127.0.0.1:{port}", RELAY_GAME=f"127.0.0.1:{game.port}")
     try:
-        proc = await asyncio.create_subprocess_exec(
-            sys.executable, "-m", "mudrelay.cli", "serve",
-            env=env,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE,
+        code, err = await _serve_stderr(
+            {"RELAY_BIND": f"127.0.0.1:{port}", "RELAY_GAME": f"127.0.0.1:{game.port}"}
         )
-        async with asyncio.timeout(10):
-            _, err = await proc.communicate()
     finally:
         taken.close()
-    assert proc.returncode == 1
-    assert err.decode().splitlines() == [
-        f"[relay] cannot listen on 127.0.0.1:{port}: Address already in use"
-    ]
+    assert code == 1
+    assert err.splitlines() == [f"[relay] cannot listen on 127.0.0.1:{port}: Address already in use"]

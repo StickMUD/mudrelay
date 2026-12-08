@@ -65,12 +65,9 @@ def serve(args: argparse.Namespace) -> int:
         asyncio.run(server.run(settings))
     except KeyboardInterrupt:
         pass
-    except OSError as exc:
-        # Only listening fails this way: the port is taken, the address is not
-        # on this host, or the port needs privileges.
-        reason = os.strerror(exc.errno) if exc.errno else str(exc)
+    except server.CannotListen as exc:
         where = _host_port(settings.bind_host, settings.bind_port)
-        print(f"[relay] cannot listen on {where}: {reason}", file=sys.stderr)
+        print(f"[relay] cannot listen on {where}: {exc}", file=sys.stderr)
         return 1
     return 0
 
