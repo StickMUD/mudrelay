@@ -485,7 +485,7 @@ register the trusted publisher and the `pypi` environment, provide the game
 for the acceptance run, and push the tag.
 
 Conventions: Conventional Commit subjects (as this repo's history already
-uses), every commit signed off, `websockets>=17` as the only runtime
+uses), every commit signed off, `websockets>=17,<18` as the only runtime
 dependency, `dev` extra with `ruff`, `pytest`, `pytest-asyncio`, `build`,
 `twine`. This directory (`docs/superpowers/`) is left out of the sdist.
 
