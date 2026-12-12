@@ -157,9 +157,6 @@ class Relay:
                 ws.transport.abort()
             await self._server.wait_closed()
 
-    async def wait_closed(self) -> None:
-        await self._server.wait_closed()
-
     def _process_request(
         self, connection: ServerConnection, request: Request
     ) -> Response | None:
@@ -373,11 +370,12 @@ class Relay:
 async def run(settings: Settings) -> None:
     """Run until SIGTERM or SIGINT, then close every connection (1001) and return."""
     relay = Relay(settings)
-    await relay.start()
+    # Installed before the ready line, which a supervisor may answer with a
+    # SIGTERM at once; a signal during start() closes the relay once it is up.
+    stop = asyncio.Event()
     loop = asyncio.get_running_loop()
-    stopping: list[asyncio.Task] = []
     for sig in (signal.SIGTERM, signal.SIGINT):
-        loop.add_signal_handler(sig, lambda: stopping.append(asyncio.create_task(relay.close())))
-    await relay.wait_closed()
-    if stopping:
-        await stopping[0]
+        loop.add_signal_handler(sig, stop.set)
+    await relay.start()
+    await stop.wait()
+    await relay.close()

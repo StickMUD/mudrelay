@@ -2,6 +2,7 @@ import asyncio
 import hashlib
 import os
 import signal
+import sys
 import time
 from types import SimpleNamespace
 
@@ -317,7 +318,8 @@ async def test_close_sends_1001(game, make_relay):
     assert relay.active == 0
 
 
-async def test_sigterm_closes_cleanly(game, spawn_relay):
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+async def test_sigterm_closes_cleanly(game, spawn_relay, sig):
     proc, port = await spawn_relay(
         {"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"}
     )
@@ -329,11 +331,47 @@ async def test_sigterm_closes_cleanly(game, spawn_relay):
     target.port = port
     async with client(target) as ws:
         await game.next_conn()
-        proc.send_signal(signal.SIGTERM)
+        proc.send_signal(sig)
         with pytest.raises(ConnectionClosedOK):
             await ws.recv()
         assert ws.close_code == 1001
     assert await asyncio.wait_for(proc.wait(), 5) == 0
+
+
+_SIGTERM_AROUND_START = """
+import os, signal, sys
+from mudrelay import cli, server
+
+start = server.Relay.start
+
+async def start_with_sigterm(self):
+    if sys.argv[1] == "during":
+        os.kill(os.getpid(), signal.SIGTERM)
+    await start(self)
+    if sys.argv[1] == "at-ready-line":  # as a supervisor reading the line would
+        os.kill(os.getpid(), signal.SIGTERM)
+
+server.Relay.start = start_with_sigterm
+sys.exit(cli.main(["serve"]))
+"""
+
+
+@pytest.mark.parametrize("when", ["at-ready-line", "during"])
+async def test_sigterm_around_start_closes_cleanly(game, when):
+    env = {k: v for k, v in os.environ.items() if not k.startswith("RELAY_")}
+    env.update(RELAY_BIND="127.0.0.1:0", RELAY_GAME=f"127.0.0.1:{game.port}")
+    proc = await asyncio.create_subprocess_exec(
+        sys.executable, "-c", _SIGTERM_AROUND_START, when,
+        env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
+    )
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
+    assert proc.returncode == 0, out.decode()
+    assert "listening on" in out.decode()
 
 
 async def test_sigterm_with_a_client_that_stops_reading(game, spawn_relay):
