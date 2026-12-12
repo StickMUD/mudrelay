@@ -1,0 +1,11 @@
+# The wheel carries only the package. The sdist additionally carries the
+# files an operator or a distro packager needs: the environment template the
+# README and deploy guide tell people to copy, the reverse-proxy and systemd
+# files, the documentation with the hand-off test vectors, and the test suite
+# so the package can be verified from source. The design and plan under
+# docs/superpowers/ are left out.
+include .env.example CHANGELOG.md SECURITY.md
+recursive-include deploy *
+recursive-include docs *.md *.json
+prune docs/superpowers
+recursive-include tests *.py
