@@ -318,7 +318,8 @@ async def test_close_sends_1001(game, make_relay):
     assert relay.active == 0
 
 
-async def test_sigterm_closes_cleanly(game, spawn_relay):
+@pytest.mark.parametrize("sig", [signal.SIGTERM, signal.SIGINT])
+async def test_sigterm_closes_cleanly(game, spawn_relay, sig):
     proc, port = await spawn_relay(
         {"RELAY_BIND": "127.0.0.1:0", "RELAY_GAME": f"127.0.0.1:{game.port}"}
     )
@@ -330,7 +331,7 @@ async def test_sigterm_closes_cleanly(game, spawn_relay):
     target.port = port
     async with client(target) as ws:
         await game.next_conn()
-        proc.send_signal(signal.SIGTERM)
+        proc.send_signal(sig)
         with pytest.raises(ConnectionClosedOK):
             await ws.recv()
         assert ws.close_code == 1001
@@ -363,7 +364,12 @@ async def test_sigterm_around_start_closes_cleanly(game, when):
         sys.executable, "-c", _SIGTERM_AROUND_START, when,
         env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT,
     )
-    out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    try:
+        out, _ = await asyncio.wait_for(proc.communicate(), 10)
+    finally:
+        if proc.returncode is None:
+            proc.kill()
+            await proc.wait()
     assert proc.returncode == 0, out.decode()
     assert "listening on" in out.decode()
 
