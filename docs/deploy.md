@@ -18,10 +18,11 @@ sudo adduser --system --group --home /home/mudrelay mudrelay
 sudo -u mudrelay -H pipx install mudrelay
 ```
 
-Requirements: Python 3.11+ and the `websockets` package, which `pipx` installs
-with it. `pipx` itself must be installed system-wide (`sudo apt install pipx`)
-for the `sudo -u` invocation to find it. (`pip install --user` is refused on
-Debian 12+ and Ubuntu 23.04+, whose system Python is externally managed.)
+Requirements: a Linux or other POSIX host, Python 3.11+ and the `websockets`
+package, which `pipx` installs with it. `pipx` itself must be installed
+system-wide (`sudo apt install pipx`) for the `sudo -u` invocation to find it.
+(`pip install --user` is refused on Debian 12+ and Ubuntu 23.04+, whose system
+Python is externally managed.)
 
 That install puts the entry point at `/home/mudrelay/.local/bin/mudrelay`, which
 is where the shipped systemd unit expects it. It is usually on
@@ -170,8 +171,8 @@ Both send the relay two headers it relies on. `X-Forwarded-For` has the
 client's address appended by the proxy; the relay reads the element
 `RELAY_TRUSTED_PROXY_HOPS` from the right and refuses a request that does not
 have one. `X-Forwarded-Proto` says whether the client used TLS; the relay
-refuses a request where it does not say `https`. Both are written by the proxy,
-so a value a client sent is never believed.
+refuses a request where it does not say `https` or `wss`. Both are written by
+the proxy, so a value a client sent is never believed.
 
 ### nginx
 

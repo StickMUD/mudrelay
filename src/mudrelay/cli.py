@@ -65,6 +65,10 @@ def serve(args: argparse.Namespace) -> int:
         asyncio.run(server.run(settings))
     except KeyboardInterrupt:
         pass
+    except server.CannotListen as exc:
+        where = _host_port(settings.bind_host, settings.bind_port)
+        print(f"[relay] cannot listen on {where}: {exc}", file=sys.stderr)
+        return 1
     return 0
 
 

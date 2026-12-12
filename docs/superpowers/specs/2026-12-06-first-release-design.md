@@ -248,12 +248,16 @@ their own parser against the same file.
 8. With `RELAY_ALLOW_INSECURE` off (the default), every relayed connection
    arrived encrypted. A game that relies on this must never run its relay
    with that switch on.
-9. With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
-   port are the telnet stream, every player's address is the loopback peer,
-   and the game must skip points 2 to 4. The relay and the game have to agree
-   on this setting: a game that expects the line will reject the first
-   command it receives, and a game that does not expect it will treat the
-   line as player input.
+9. A game that ends a relayed connection itself should first read what has
+   arrived: the line, and any client bytes after it. Closing a socket with
+   unread input sends a reset, which throws away any output the game's
+   kernel has not yet sent on.
+10. With `RELAY_HANDOFF=off` there is no line. The first bytes on the relay
+    port are the telnet stream, every player's address is the loopback peer,
+    and the game must skip points 2 to 4. The relay and the game have to
+    agree on this setting: a game that expects the line will reject the first
+    command it receives, and a game that does not expect it will treat the
+    line as player input.
 
 ### Subprotocols (R5, R6)
 
@@ -287,8 +291,8 @@ at least one known name or offer no list at all.
   delivered, even while the game is sending output: after the last byte the
   relay sends end-of-file, stops copying game output, and reads and discards
   it until the game closes its side. It does not close first, because closing
-  a socket with unread input sends a reset, and a reset makes the game's
-  kernel discard what the game has not read yet. The game gets
+  a socket with unread input sends a reset, and a reset throws away the
+  client's bytes still queued in the relay's kernel. The game gets
   `RELAY_PING_TIMEOUT` for all of this, then its socket is closed. Whatever a
   game that is not reading has left untaken when that time runs out is
   dropped.
@@ -393,7 +397,9 @@ and exit code 2, when:
   out of range;
 - `RELAY_BIND` is not loopback and `RELAY_ALLOW_NONLOOPBACK_BIND` is not `1`;
 - `RELAY_TRUSTED_PROXY_HOPS` is `0` and `RELAY_ALLOW_INSECURE` is not `1`;
-- `RELAY_HANDOFF` is not a known mode.
+- `RELAY_HANDOFF` is not a known mode;
+- a `RELAY_DENY_ORIGINS` entry is neither `null` nor an origin as a browser
+  sends it (`scheme://host[:port]`, punycode host, no default port).
 
 Not refused, but warned about at startup and by `check`: a `RELAY_GAME` host
 that is not loopback (the stream and the hand-off would cross a network in the
@@ -402,7 +408,10 @@ clear, and the game could no longer check for a loopback peer),
 
 ### Commands (R25, R26)
 
-- `mudrelay serve [--env-file FILE] [--bind HOST:PORT]`
+- `mudrelay serve [--env-file FILE] [--bind HOST:PORT]`. When it cannot listen
+  on `RELAY_BIND` (the port is taken, the address is not on this host, the
+  name does not resolve, or the port needs privileges), it prints `[relay] cannot listen on <host:port>:
+  <reason>` on stderr and exits 1.
 - `mudrelay check [--env-file FILE]` prints the effective settings and any
   warnings, then opens a TCP connection to `RELAY_GAME` and closes it without
   sending anything. Exit 0 when clean, 1 when there are warnings or the game
@@ -485,7 +494,7 @@ register the trusted publisher and the `pypi` environment, provide the game
 for the acceptance run, and push the tag.
 
 Conventions: Conventional Commit subjects (as this repo's history already
-uses), every commit signed off, `websockets>=17` as the only runtime
+uses), every commit signed off, `websockets>=17,<18` as the only runtime
 dependency, `dev` extra with `ruff`, `pytest`, `pytest-asyncio`, `build`,
 `twine`. This directory (`docs/superpowers/`) is left out of the sdist.
 

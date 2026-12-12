@@ -23,7 +23,8 @@ browser / app --wss--> nginx or Apache (TLS) --ws--> mudrelay (loopback) --TCP--
   its relay port, so site bans and logs work for web players too.
 - **Nothing secret in the logs.** No payload byte, request path or query string
   is ever logged.
-- **One process, one env file.** Python 3.11+ and the `websockets` package.
+- **One process, one env file.** Python 3.11+ and the `websockets` package,
+  on Linux or another POSIX system; it does not run on Windows.
 
 It is a sibling of [`mudauth`](https://github.com/StickMUD/mudauth) and keeps its
 shape.
@@ -82,7 +83,7 @@ All settings are environment variables; `--env-file` loads a `KEY=VALUE` file
 | `RELAY_MAX_MESSAGE_BYTES` | `65536` | Largest single client message. |
 | `RELAY_MAX_CONNECTIONS` | `500` | Simultaneous connections in total. |
 | `RELAY_MAX_CONNECTIONS_PER_ADDRESS` | `8` | Simultaneous connections per client address (per /64 for IPv6). |
-| `RELAY_DENY_ORIGINS` | empty | Comma-separated origins to refuse. |
+| `RELAY_DENY_ORIGINS` | empty | Comma-separated origins to refuse, each `scheme://host[:port]` as a browser sends it (no default port), or `null`. |
 | `RELAY_COMPRESSION` | `0` | `1` offers `permessage-deflate`. |
 
 The relay refuses to start, with `[relay] configuration error: ...` and exit
@@ -90,6 +91,10 @@ code 2, on a missing or unusable value, a non-loopback `RELAY_BIND` without
 `RELAY_ALLOW_NONLOOPBACK_BIND=1`, or direct mode without
 `RELAY_ALLOW_INSECURE=1`. `mudrelay check` exits 2 on the same configurations,
 1 when it has a warning or the game does not answer, and 0 when all is well.
+When `serve` cannot listen on `RELAY_BIND`, because the port is taken, the
+address is not on this host, the name does not resolve or the port needs
+privileges, it prints `[relay] cannot listen on <host:port>: <reason>` and
+exits 1.
 
 ## Security model
 

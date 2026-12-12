@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import http
+import ipaddress
 import logging
 import os
 import signal
+import socket
 import time
 import traceback
 from collections.abc import Callable, Sequence
@@ -77,6 +79,10 @@ def select_subprotocol(
     return None
 
 
+class CannotListen(Exception):
+    """RELAY_BIND could not be listened on; the message is the reason."""
+
+
 class Relay:
     def __init__(self, settings: Settings, log: Callable[[str], None] = _print):
         self.settings = settings
@@ -93,7 +99,27 @@ class Relay:
         # Not from getLogger: each relay needs its own handler writing to its own log.
         library_log = logging.Logger("websockets.relay", logging.ERROR)  # noqa: LOG001
         library_log.addHandler(_LibraryErrors(self.log))
-        self._server = await serve(
+        try:
+            self._server = await self._listen(library_log)
+        except OSError as exc:
+            # For an address literal the system's reason is enough. For a name,
+            # asyncio's own text says which of its addresses failed; for a name
+            # that does not resolve, the errno is the resolver's, not the system's.
+            try:
+                ipaddress.ip_address(s.bind_host)
+                literal = not isinstance(exc, socket.gaierror)
+            except ValueError:
+                literal = False
+            reason = os.strerror(exc.errno) if literal and exc.errno else exc.strerror or str(exc)
+            raise CannotListen(reason) from exc
+        host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
+        self.log(f"[relay] listening on {host}:{self.port}")
+        for warning in config.warnings(s):
+            self.log(f"[relay] WARNING: {warning}")
+
+    async def _listen(self, library_log: logging.Logger) -> Server:
+        s = self.settings
+        return await serve(
             self._handler,
             s.bind_host,
             s.bind_port,
@@ -108,10 +134,6 @@ class Relay:
             max_size=s.max_message_bytes,
             logger=library_log,
         )
-        host = f"[{s.bind_host}]" if ":" in s.bind_host else s.bind_host
-        self.log(f"[relay] listening on {host}:{self.port}")
-        for warning in config.warnings(s):
-            self.log(f"[relay] WARNING: {warning}")
 
     @property
     def port(self) -> int:
@@ -308,8 +330,8 @@ class Relay:
                         # End with a FIN after the last byte, and keep reading
                         # until the game closes. Closing a socket that still
                         # has unread game output in it sends a reset, and a
-                        # reset makes the game's kernel discard what the game
-                        # has not read yet.
+                        # reset throws away the client's bytes still queued in
+                        # the relay's kernel for the game.
                         from_game.cancel()
                         await asyncio.wait([from_game])  # it may be in reader.read()
                         writer.write_eof()

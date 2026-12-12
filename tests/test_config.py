@@ -48,6 +48,13 @@ def test_accepted_forms(env, expect):
         ({"RELAY_GAME": "[127.0.0.1]:4000"}, "RELAY_GAME"),
         ({"RELAY_GAME": "g:1", "RELAY_BIND": "[nope]:0"}, "RELAY_BIND"),
         ({"RELAY_GAME": "g:1", "RELAY_BIND": "127.0.0.1:x"}, "RELAY_BIND"),
+        ({"RELAY_GAME": "localhost :4000"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "local host:4000"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "host:4_000"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "host:+4000"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "host: 4000"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "host:\u0664\u0660\u0660\u0660"}, "RELAY_GAME"),
+        ({"RELAY_GAME": "g:1", "RELAY_BIND": "127.0.0.1:+0"}, "RELAY_BIND"),
         ({"RELAY_GAME": "g:1", "RELAY_BIND": "0.0.0.0:7710"}, "RELAY_ALLOW_NONLOOPBACK_BIND"),
         ({"RELAY_GAME": "g:1", "RELAY_ALLOW_NONLOOPBACK_BIND": "yes"}, "RELAY_ALLOW_NONLOOPBACK_BIND"),
     ],
@@ -152,6 +159,53 @@ def test_limit_defaults():
 def test_bad_caps(name, value):
     with pytest.raises(ValueError, match=name):
         config.load({"RELAY_GAME": "g:1", name: value})
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        "https://evil.example/",
+        "https://evil.example/path",
+        "https://evil.example?x=1",
+        "https://user@evil.example",
+        "evil.example",
+        "https://",
+        "*",
+        "https://evil.example:",
+        "https://evil.example:abc",
+        "https://evil.example:80:80",
+        "https://evil.example:99999",
+        "https://:8080",
+        "https://[::1",
+        "https://evil .example",
+        "https://evil.example:443",
+        "http://evil.example:80",
+        "https://b\u00fccher.example",
+        "http://[0:0::1]",
+        "https://*.example.com",
+        "http://[::ffff:127.0.0.1]",
+        "http://[fe80::1%25eth0]",
+        "http://127.0.0.1.",
+        "http://127.1",
+        "http://0x7f.1",
+        "http://foo.123",
+        "http://ex%41mple.com",
+        "http://a\\b",
+    ],
+)
+def test_deny_origins_entry_that_is_not_an_origin_is_refused(entry):
+    env = {"RELAY_GAME": "g:1", "RELAY_DENY_ORIGINS": f"https://ok.example,{entry}"}
+    with pytest.raises(ValueError, match="^RELAY_DENY_ORIGINS"):
+        config.load(env)
+
+
+def test_deny_origins_accepts_ports_ipv6_and_null():
+    entries = (
+        "http://evil.example:8080,https://[::1]:8443,https://xn--bcher-kva.example,null,"
+        "http://[::ffff:7f00:1],http://127.0.0.1,http://example.com.,chrome-extension://abcdef"
+    )
+    s = config.load({"RELAY_GAME": "g:1", "RELAY_DENY_ORIGINS": entries})
+    assert s.deny_origins == frozenset(entries.split(","))
 
 
 def test_deny_origins_are_trimmed_and_lowercased():
