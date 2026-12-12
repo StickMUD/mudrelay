@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.1.1 — 2026-12-12
+
+- Fix: `mudrelay serve` installs its SIGTERM and SIGINT handlers before it
+  logs `[relay] listening on`, so a supervisor that stops the relay as soon
+  as it reads that line gets a clean shutdown, with 1001 to every client,
+  instead of exit status -15. A signal that arrives while the relay is
+  starting closes it once it is up (#22).
+
 ## 0.1.0 — 2026-12-12
 
 First public release.
