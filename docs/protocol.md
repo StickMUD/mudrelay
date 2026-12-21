@@ -34,10 +34,12 @@ of it may: send sign-in tokens over the stream, as the game expects them.
 Open the WebSocket over HTTP/1.1. A client that sets up TLS itself, rather
 than leaving it to a browser, should offer only `http/1.1` in ALPN on a
 `wss://` connection. If it also offers `h2`, a proxy with HTTP/2 enabled may
-choose it, and most proxies cannot carry a WebSocket over HTTP/2 (RFC 8441):
-nginx cannot, and Apache can only with `H2WebSockets on`. The connection then
-fails before the WebSocket handshake. Browsers use HTTP/2 for a WebSocket only
-when the server offers it, and HTTP/1.1 otherwise.
+choose it, and the WebSocket then needs RFC 8441, which the proxy may not
+support: nginx (as of 1.31) does not, and Apache does only with
+`H2WebSockets on`. A client that does not then fall back to HTTP/1.1 fails
+before its handshake reaches the relay. Browsers carry a WebSocket over HTTP/2
+only when the server advertises support for it
+(`SETTINGS_ENABLE_CONNECT_PROTOCOL`), and use HTTP/1.1 otherwise.
 
 ### Subprotocols
 
