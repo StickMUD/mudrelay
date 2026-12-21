@@ -29,6 +29,16 @@ connects.
 Keep secrets out of the URL. The relay never logs it, but the proxy in front
 of it may: send sign-in tokens over the stream, as the game expects them.
 
+### HTTP version
+
+Open the WebSocket over HTTP/1.1. A client that sets up TLS itself, rather
+than leaving it to a browser, should offer only `http/1.1` in ALPN on a
+`wss://` connection. If it also offers `h2`, a proxy with HTTP/2 enabled may
+choose it, and most proxies cannot carry a WebSocket over HTTP/2 (RFC 8441):
+nginx cannot, and Apache can only with `H2WebSockets on`. The connection then
+fails before the WebSocket handshake. Browsers use HTTP/2 for a WebSocket only
+when the server offers it, and HTTP/1.1 otherwise.
+
 ### Subprotocols
 
 The relay knows three names. In its order of preference:

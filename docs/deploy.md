@@ -208,6 +208,11 @@ sudo certbot --nginx -d mud.example
 sudo nginx -t && sudo systemctl reload nginx
 ```
 
+nginx cannot carry a WebSocket over HTTP/2. With `http2 on` in the server
+block, browsers still connect over HTTP/1.1, but a client that offers `h2` and
+gets it fails before the handshake. Such a client has to offer only
+`http/1.1`; see [protocol.md](protocol.md#http-version).
+
 ### Apache
 
 Apache 2.4.47 or later. These directives go **inside** the HTTPS
@@ -251,6 +256,14 @@ sudo a2enmod proxy proxy_http proxy_wstunnel headers setenvif
 sudo certbot --apache -d mud.example
 sudo apache2ctl configtest && sudo systemctl reload apache2
 ```
+
+If the vhost has HTTP/2 enabled (`Protocols h2 http/1.1`), also add
+`H2WebSockets on` inside it (Apache 2.4.58 or later). Browsers fall back to
+HTTP/1.1 without it, but a client that offers `h2` and gets it then fails
+before the handshake. With it on, Apache turns a WebSocket over HTTP/2 into an
+HTTP/1.1 one for the relay, so the lines above work unchanged. A build without
+that support fails `apache2ctl configtest` with "HTTP/2 WebSockets are not
+supported on this platform"; leave the line out there.
 
 Apache has no built-in limit on the rate of new connections, as nginx's
 `limit_req` provides. Add `mod_qos` or `mod_evasive` if you want one; the
@@ -311,6 +324,7 @@ the connection ends. The game should see the client's real address, not
 | `[relay][security] refused: no X-Forwarded-Proto from the proxy` | The proxy block is missing its `X-Forwarded-Proto` line (`proxy_set_header` in nginx, `RequestHeader set` in Apache). |
 | `[relay][security] refused: X-Forwarded-Proto is 'http', not https or wss` | The proxy block is in a plain-HTTP server or vhost, or an inner proxy writes its own scheme (see "More than one proxy"). |
 | `[relay][security] refused: peer ... is not loopback` | Something other than a proxy on this host reached the relay. |
+| Browsers connect, but another client fails with no `[relay]` line at all | The client offered `h2` in ALPN and the proxy chose it: `openssl s_client -connect mud.example:443 -alpn h2,http/1.1` prints `ALPN protocol: h2`. On Apache 2.4.58 or later, add `H2WebSockets on` (see "Apache"). Otherwise the client must offer only `http/1.1` ([protocol.md](protocol.md#http-version)). |
 | Clients close with `1011 game unreachable` | The game is down, or `RELAY_GAME` names the wrong port. `mudrelay check` tests it. |
 | Clients connect, then the game closes them at once | The game expects a different hand-off setting from the relay's `RELAY_HANDOFF`, or rejects the line. See [integrating.md](integrating.md). |
 
